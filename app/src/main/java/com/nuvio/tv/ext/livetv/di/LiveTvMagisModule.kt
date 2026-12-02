@@ -182,8 +182,11 @@ object LiveTvMagisModule {
                     resolver = MagisStreamResolver(playbackApi),
                 )
             } else null,
-            // PremiumTV is NOT ported on this branch: the parent's decision for this port is
-            // Magis-only, so this list carries the portal source alone.
+            // PremiumTV: a static provider list, always configured — no portal, no credentials.
+            NativeLiveSources.NativeLiveEntry(
+                loader = com.nuvio.tv.ext.livetv.premiumtv.PremiumTvChannelLoader(),
+                resolver = com.nuvio.tv.ext.livetv.premiumtv.PremiumTvStreamResolver(),
+            ),
         ),
     )
 }

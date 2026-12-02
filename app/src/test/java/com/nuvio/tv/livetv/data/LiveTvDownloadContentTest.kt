@@ -134,7 +134,20 @@ class LiveTvDownloadContentTest {
         } finally { directory.deleteRecursively() }
     }
 
-    private fun repository() = LiveTvRepository(RuntimeEnvironment.getApplication(), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    // A build with no native live source configured: the merge contributes nothing, so these
+    // tests see exactly the playlist-only behaviour they were written against.
+    private fun noNativeSources() =
+        com.nuvio.tv.ext.livetv.data.NativeLiveCatalog(
+            com.nuvio.tv.ext.livetv.data.NativeLiveSources(emptyList()),
+        )
+
+    private fun repository() = LiveTvRepository(
+        RuntimeEnvironment.getApplication(),
+        mockk(relaxed = true),
+        mockk(relaxed = true),
+        mockk(relaxed = true),
+        noNativeSources(),
+    )
 
     private suspend fun download(repo: LiveTvRepository, url: String, file: File, full: Boolean = false): Boolean =
         suspendCoroutineUninterceptedOrReturn { continuation ->

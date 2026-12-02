@@ -45,7 +45,17 @@ class LiveTvPlaylistStreamingTest {
         coEvery { prefs.updatePlaylists(any()) } coAnswers {
             playlists = firstArg<(List<PlaylistSource>) -> List<PlaylistSource>>().invoke(playlists)
         }
-        return LiveTvRepository(RuntimeEnvironment.getApplication(), prefs, mockk(relaxed = true), mockk(relaxed = true))
+        // A build with no native live source configured: the merge contributes nothing, so these
+        // tests see exactly the playlist-only behaviour they were written against.
+        return LiveTvRepository(
+            RuntimeEnvironment.getApplication(),
+            prefs,
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+            com.nuvio.tv.ext.livetv.data.NativeLiveCatalog(
+                com.nuvio.tv.ext.livetv.data.NativeLiveSources(emptyList()),
+            ),
+        )
     }
 
     private suspend fun build(repo: LiveTvRepository): Unit = suspendCoroutineUninterceptedOrReturn { continuation ->

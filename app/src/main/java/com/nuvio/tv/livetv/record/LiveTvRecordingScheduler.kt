@@ -384,6 +384,12 @@ class LiveTvRecordingScheduler @Inject constructor(
      * recording straight away. Returns a message to show.
      */
     fun add(channel: LiveChannel, program: EpgProgram, seriesId: String? = null): String {
+        // A native source's link is signed for the seconds around playback: a schedule would hold
+        // the catalog placeholder (or an expired pair) and record nothing hours later, far from
+        // any reason the user could see. Refuse it where it is asked for.
+        if (repository.nativeResolverFor(channel)?.owns(channel) == true) {
+            return "${channel.name}'s provider signs its link per viewing, so this channel can't be recorded."
+        }
         val (s, message) = prepare(channel, program, seriesId)
         if (s != null) scope.launch { insert(s) }
         return message

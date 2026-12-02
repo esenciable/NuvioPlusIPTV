@@ -235,8 +235,9 @@ class LiveTvViewModel @Inject constructor(
         listings to EventGuidePrograms.merge(listings, inferred, assigned)
     }
 
-    private val hasSources: StateFlow<Boolean> = prefs.playlists.map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    private val hasSources: StateFlow<Boolean> = prefs.playlists
+        .map { it.isNotEmpty() || repository.hasNativeSources }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.hasNativeSources)
 
     /**
      * Channels with the user's renames and renumbering applied. Worked out once for the whole

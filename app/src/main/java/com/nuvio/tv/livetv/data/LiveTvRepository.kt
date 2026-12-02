@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -67,7 +68,13 @@ class LiveTvRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefs: LiveTvPreferences,
     private val guideDb: EpgDatabase,
-    private val stalker: com.nuvio.tv.livetv.stalker.StalkerGateway
+    private val stalker: com.nuvio.tv.livetv.stalker.StalkerGateway,
+    /**
+     * The native live sources' catalog (Magis and PremiumTV): channels the device mints for
+     * itself, with no playlist and no proxy behind them. Contributes nothing on a build without a
+     * usable configuration, so Live TV behaves exactly like a build without the feature.
+     */
+    private val nativeLive: com.nuvio.tv.ext.livetv.data.NativeLiveCatalog,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -108,7 +115,30 @@ class LiveTvRepository @Inject constructor(
     private val epgDir = File(baseDir, "epg")
 
     private val _channels = MutableStateFlow<List<LiveChannel>>(emptyList())
-    val channels: StateFlow<List<LiveChannel>> = _channels.asStateFlow()
+
+    /**
+     * Everything the Live TV tab shows: the playlist channels, then the native sources'. The
+     * pipeline behind the playlists (channel cache, fingerprint, guide matching, recordings, the
+     * hidden-channel filter) reads [_channels] alone and never sees a native channel — one is not
+     * in a playlist file, has no tvg-id, and must not be written to the channel cache as if it
+     * were.
+     *
+     * The merge happens HERE, in one flow, so the guide, the search, the home rows, favorites and
+     * recents all treat a native source's categories as ordinary groups without a special case.
+     */
+    val channels: StateFlow<List<LiveChannel>> = MergedChannels(_channels, nativeLive.channels, scope)
+
+    /** Whether this build carries a configured native live source, playlist or not. */
+    val hasNativeSources: Boolean get() = !nativeLive.isEmpty
+
+    /**
+     * The native resolver that owns [channel], or null for a playlist channel. The UI needs it to
+     * know when a channel's link is minted per viewing instead of stored in a playlist file — a
+     * recording or a catch-up built on that placeholder would silently download nothing.
+     */
+    fun nativeResolverFor(
+        channel: LiveChannel,
+    ): com.nuvio.tv.ext.livetv.domain.NativeLiveResolver? = nativeLive.resolverFor(channel)
 
     /** Programs keyed by [LiveChannel.key], sorted by start. Offset is not applied here. */
     private val _programs = MutableStateFlow<Map<String, List<EpgProgram>>>(emptyMap())
@@ -140,6 +170,10 @@ class LiveTvRepository @Inject constructor(
     fun ensureLoaded(updateCheckDelayMs: Long = 0L) {
         if (initialized) return
         initialized = true
+        // The native sources (Magis, PremiumTV) walk their own catalog: started here so their
+        // channels are in the list before the first screen draws. A build with no configured
+        // source does nothing at all (the catalog has no source to walk).
+        nativeLive.ensureLoaded()
         scope.launch {
             // The guides' channel lists used to be saved in a file of their own; they're in the
             // stored guide now.
@@ -4602,4 +4636,45 @@ private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
         total += r
     }
     return buf.copyOf(total)
+}
+
+/**
+ * The public channel list of Live TV: the playlist channels followed by the native sources'.
+ *
+ * The pipeline behind the playlists (channel cache, fingerprint, guide matching, recordings, the
+ * hidden-channel filter) reads the playlist flow alone and never sees a native channel — one is not
+ * in a playlist file, has no tvg-id, and must not be written to the channel cache as if it were.
+ * The merge happens here, so the guide, the search, the home rows, favorites and recents all treat
+ * a native source's categories as ordinary groups without a special case.
+ *
+ * [value] merges synchronously instead of waiting for the combined flow to re-emit: a caller that
+ * asks right after a playlist rebuild must not see the empty list the flow started with.
+ */
+private class MergedChannels(
+    private val playlist: StateFlow<List<LiveChannel>>,
+    private val native: StateFlow<List<LiveChannel>>,
+    scope: CoroutineScope,
+) : StateFlow<List<LiveChannel>> {
+
+    private val upstream: StateFlow<List<LiveChannel>> =
+        kotlinx.coroutines.flow.combine(playlist, native) { channels, nativeChannels ->
+            merge(channels, nativeChannels)
+        }.stateIn(
+            scope,
+            kotlinx.coroutines.flow.SharingStarted.Eagerly,
+            merge(playlist.value, native.value),
+        )
+
+    override val value: List<LiveChannel> get() = merge(playlist.value, native.value)
+
+    override val replayCache: List<List<LiveChannel>> get() = listOf(value)
+
+    override suspend fun collect(
+        collector: kotlinx.coroutines.flow.FlowCollector<List<LiveChannel>>,
+    ): Nothing = upstream.collect(collector)
+
+    private companion object {
+        fun merge(channels: List<LiveChannel>, nativeChannels: List<LiveChannel>): List<LiveChannel> =
+            if (nativeChannels.isEmpty()) channels else channels + nativeChannels
+    }
 }

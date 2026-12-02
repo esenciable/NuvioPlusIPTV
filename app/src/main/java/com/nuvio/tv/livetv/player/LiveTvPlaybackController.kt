@@ -77,6 +77,18 @@ data class LiveTrackOption(
 class LiveTvPlaybackController @Inject constructor(
     @ApplicationContext private val context: Context,
     private val stalker: StalkerGateway,
+    /**
+     * The native live sources (Magis). An injected LIST, not a source: a build without MAGIS_*
+     * configuration carries an empty one, and every consumer below then behaves exactly like a
+     * build without the feature — no resolver ever owns a playlist channel.
+     *
+     * The default keeps the constructor callable as `(context, stalker)` — the shape ~14 upstream
+     * unit tests build it with — while Hilt still passes the module-provided instance, because the
+     * generated factory always supplies every parameter. An empty list IS the "feature absent"
+     * state, so the default is not a lie.
+     */
+    private val nativeLive: com.nuvio.tv.ext.livetv.data.NativeLiveSources =
+        com.nuvio.tv.ext.livetv.data.NativeLiveSources(emptyList()),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val adaptiveBuffer = AdaptiveLiveBuffer(scope, ::isAdaptiveRemoteLiveSource) {
@@ -303,8 +315,63 @@ class LiveTvPlaybackController @Inject constructor(
         val url = currentUrl
         stopShift()
         currentUrl = null
+        if (playInsteadReSigned(ch)) return
         play(ch, overrideUrl = url.takeIf { it != ch.url })
     }
+
+    /**
+     * "Live again" on a native channel means more than dropping the buffer: the headers it played
+     * with were signed when the channel started, and minutes of pause or rewind have gone by.
+     * Putting the placeholder back on makes the next [play] resolve a fresh session, host and
+     * signature — the alternative is a 403 that looks exactly like a dead channel.
+     *
+     * True when the channel was handed over for re-resolution, so the caller plays nothing else.
+     * A playlist channel keeps its provider link and comes back false, untouched.
+     */
+    private fun playInsteadReSigned(ch: LiveChannel): Boolean {
+        val resolver = nativeLive.resolverFor(ch) ?: return false
+        if (!resolver.owns(ch)) return false
+        play(resolver.reMarker(ch))
+        return true
+    }
+
+    /**
+     * Plays a native channel by resolving its placeholder URL first. Resolution is a portal round
+     * trip (session, playCode, CDN, signature), so the channel the screen is on must show as
+     * loading rather than as the previous channel still playing.
+     *
+     * The resolved copy carries the same key, group and name: favorites, recents, the info panel
+     * and the guide's current-row all key off [LiveChannel.key], which survives resolution exactly
+     * so a native channel behaves like any other one to everything downstream.
+     *
+     * Named `playNativeResolved` and not `playResolved`: upstream already has a private
+     * `playResolved(channel, overrideUrl, …)` that opens the REAL link, and an overload here would
+     * silently swallow a call meant for it.
+     */
+    private fun playNativeResolved(
+        channel: LiveChannel,
+        resolver: com.nuvio.tv.ext.livetv.domain.NativeLiveResolver,
+    ) {
+        nativeResolveJob?.cancel()
+        if (currentChannel?.key != channel.key) {
+            currentChannel = channel
+            LiveWatching.sourceId = channel.sourceId
+            _state.value = LivePlaybackState(channelKey = channel.key, isBuffering = true)
+        }
+        nativeResolveJob = scope.launch {
+            val resolved = runCatching { resolver.resolve(channel) }.getOrNull()
+            if (resolved == null) {
+                // Nothing to play, and saying so: a native channel that cannot be resolved is a
+                // failure the retry can clear (a fresh session, host and signature), not a hang.
+                com.nuvio.tv.livetv.model.LiveTvLoadReport.add("Native channel ${channel.name}: the source gave no playable signal")
+                _state.value = _state.value.copy(error = "${channel.name}: the source gave no playable signal", isBuffering = false)
+                return@launch
+            }
+            play(resolved)
+        }
+    }
+
+    private var nativeResolveJob: Job? = null
 
     /** Going full screen with Rewind Anytime on: switch the channel over to the buffer. */
     private fun watchFullscreen() {
@@ -949,6 +1016,7 @@ class LiveTvPlaybackController @Inject constructor(
         stopShift()
         if (ch != null) {
             currentUrl = null
+            if (playInsteadReSigned(ch)) return
             play(ch, overrideUrl = url.takeIf { it != ch.url })
         }
     }
@@ -1022,7 +1090,9 @@ class LiveTvPlaybackController @Inject constructor(
             val providerRef = activeStalkerRef
             val wasPlaying = p.playWhenReady
             release()
-            if (ch != null && wasPlaying) play(ch, overrideUrl = url.takeIf { it != ch.url }, catchupTitle = title, stalkerStream = providerRef)
+            if (ch != null && wasPlaying && !playInsteadReSigned(ch)) {
+                play(ch, overrideUrl = url.takeIf { it != ch.url }, catchupTitle = title, stalkerStream = providerRef)
+            }
         }
 
     var audioPassthrough: Boolean = true
@@ -1036,7 +1106,9 @@ class LiveTvPlaybackController @Inject constructor(
             val providerRef = activeStalkerRef
             val wasPlaying = p.playWhenReady
             release()
-            if (ch != null && wasPlaying) play(ch, overrideUrl = url.takeIf { it != ch.url }, catchupTitle = title, stalkerStream = providerRef)
+            if (ch != null && wasPlaying && !playInsteadReSigned(ch)) {
+                play(ch, overrideUrl = url.takeIf { it != ch.url }, catchupTitle = title, stalkerStream = providerRef)
+            }
         }
 
     @Volatile private var watchingFullscreen = false
@@ -1082,6 +1154,17 @@ class LiveTvPlaybackController @Inject constructor(
     ) {
         pendingProviderTune?.cancel()
         pendingProviderTune = null
+        // A native channel's URL is a placeholder, not a stream: resolve it first and play the
+        // resolved copy. This runs BEFORE the add-on branch below, and it is exclusive: a native
+        // channel never enters `AddonChannels.isRef` (its scheme is not an add-on ref, but the
+        // order is what makes a native channel unsinkable if the two ever overlap).
+        if (overrideUrl == null && catchupTitle == null && stalkerStream == null) {
+            val nativeResolver = nativeLive.resolverFor(channel)
+            if (nativeResolver != null && nativeResolver.needsResolution(channel)) {
+                playNativeResolved(channel, nativeResolver)
+                return
+            }
+        }
         if (currentChannel?.key != channel.key) {
             if (!switchingToBackup) {
                 triedBackups.clear()
@@ -2910,10 +2993,20 @@ class LiveTvPlaybackController @Inject constructor(
                 play(original, reconnectAttempt = attempt)
                 return@launch
             }
-            val url = currentUrl ?: return@launch
+            var url = currentUrl ?: return@launch
+            var headers = ch.headers
+            // A native channel's signature is signed at resolve time and expires: replaying the
+            // frozen pair would 401/403 on every attempt and the loop would spin until it gave up.
+            // Re-resolving lands a fresh session, a fresh host and a fresh signature — which is the
+            // whole point of a placeholder URL.
+            val nativeResolver = nativeLive.resolverFor(ch)
+            if (nativeResolver != null && nativeResolver.owns(ch)) {
+                val fresh = runCatching { nativeResolver.resolve(ch) }.getOrNull()
+                if (fresh != null) { currentChannel = fresh; url = fresh.url; headers = fresh.headers }
+            }
             val p = _player ?: return@launch
             val resumeAt = ownReplayResumeAt(p)
-            p.setMediaSource(buildMediaSource(url, ch.headers, isLive = _state.value.catchupTitle == null))
+            p.setMediaSource(buildMediaSource(url, headers, isLive = _state.value.catchupTitle == null))
             p.prepare()
             if (resumeAt > 0) p.seekTo(resumeAt)
             p.playWhenReady = true

@@ -308,9 +308,9 @@ class SportsProbeHost @Inject constructor(
         }
         if (!published) return false
         val rules = currentRules() ?: return false
-        return when (candidate.sourceId) {
-            SportsAddonSource.SOURCE_ID -> rules.permitsAddon(candidate)
-            SportsVideos.SOURCE_ID -> rules.permits(candidate)
+        return when {
+            SportsAddonSource.isStreamSource(candidate.sourceId) -> rules.permitsAddon(candidate)
+            candidate.sourceId == SportsVideos.SOURCE_ID -> rules.permits(candidate)
             else -> sources.value.orEmpty().any { it.id == candidate.sourceId && it.enabled } && rules.permits(candidate)
         }
     }

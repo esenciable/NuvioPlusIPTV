@@ -84,6 +84,35 @@ class SportsEsencialAddonTest {
         assertEquals(1, SportsEsencialAddon.parseEvents("""{"matches":[{"id":"rb_9"}]}""").size)
     }
 
+    @Test fun `the feed's own types are read - kickoffMs as a number, live as a boolean`() {
+        // The shape the addon actually serves (verified against production): numbers and booleans,
+        // NOT strings, and no `title` at all — the teams carry the names the matcher needs.
+        val text = """
+            {"events":[{"id":"rb_2282741_10","matchId":2282741,"leagueName":"AFL Women",
+                        "kickoffMs":1795769100000,"live":true,
+                        "teams":[{"side":1,"name":"North Melbourne W"},
+                                 {"side":2,"name":"Melbourne Demons W"}]}]}
+        """.trimIndent()
+
+        val events = SportsEsencialAddon.parseEvents(text)
+
+        assertEquals(1, events.size)
+        assertEquals(1_795_769_100_000L, events[0].kickoffMs)
+        assertTrue(events[0].live)
+        assertEquals(listOf("North Melbourne W", "Melbourne Demons W"), events[0].teams)
+    }
+
+    @Test fun `a game with no title at all still matches on both team names`() {
+        // Same kickoff as the feed: the tolerance is six hours, and this is not a tolerance test.
+        val game = game("rb_2282741_10", "North Melbourne W", "Melbourne Demons W", kickoffMs = 1_795_769_100_000L)
+        val feed = SportsEsencialAddon.parseEvents(
+            """{"events":[{"id":"other","kickoffMs":1795769100000,"live":true,
+                "teams":[{"name":"North Melbourne W"},{"name":"Melbourne Demons W"}]}]}""",
+        )
+
+        assertEquals("other", SportsEsencialAddon.match(game, feed)?.id)
+    }
+
     // ---------------------------------------------------------------- matching a game
 
     @Test fun `the same id wins over anything else`() {
@@ -107,10 +136,10 @@ class SportsEsencialAddonTest {
         assertNull(SportsEsencialAddon.match(game, tooFar))
     }
 
-    private fun game(id: String, home: String, away: String) = SportsEvent(
+    private fun game(id: String, home: String, away: String, kickoffMs: Long = 1_700_000_000_000L) = SportsEvent(
         id = id,
         leagueId = "l",
-        startMs = 1_700_000_000_000L,
+        startMs = kickoffMs,
         hasTime = true,
         state = GameState.LIVE,
         title = "$home vs $away",

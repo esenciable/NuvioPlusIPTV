@@ -1796,7 +1796,7 @@ private fun GamePage(
     val showScore = ev.hasScore && !settings.hideScores
     val first = remember(ev.id) { FocusRequester() }
     // Recording works from your own playlists' channels, not from an addon's streams.
-    val ownChannels = remember(matches) { matches.filter { it.channel.sourceId != SportsAddonSource.SOURCE_ID } }
+    val ownChannels = remember(matches) { matches.filter { !SportsAddonSource.isStreamSource(it.channel.sourceId) } }
     var askRecord by remember(ev.id) { mutableStateOf(false) }
     if (askRecord) {
         val pad by viewModel.recordPadding.collectAsStateWithLifecycle()
@@ -1864,7 +1864,7 @@ private fun GamePage(
     var pickRegion by remember(ev.id) { mutableStateOf(false) }
     var otherRegions by remember(ev.id, regionChoice) { mutableStateOf(false) }
     val inRegion = if (regionChoice.isBlank()) matches else matches.filterIndexed { i, m ->
-        m.score >= 150 || m.channel.sourceId == SportsAddonSource.SOURCE_ID || (videoOn && playingKey == m.channel.key) || ChannelRegions.includes(regionCodes[i], regionChoice)
+        m.score >= 150 || SportsAddonSource.isStreamSource(m.channel.sourceId) || (videoOn && playingKey == m.channel.key) || ChannelRegions.includes(regionCodes[i], regionChoice)
     }
     // None of them from that region: show them all (with a line saying so) rather than nothing.
     val noneInRegion = regionChoice.isNotBlank() && matches.isNotEmpty() && inRegion.isEmpty()
@@ -1991,7 +1991,7 @@ private fun GamePage(
     }
     // What each channel's guide says now (the "Watch on" list's coloured lines), checked every minute.
     var guideNow by remember(ev.id) { mutableStateOf<Map<String, com.nuvio.tv.livetv.model.EpgProgram?>>(emptyMap()) }
-    val guideKeys = remember(matches) { matches.filter { it.channel.sourceId != SportsAddonSource.SOURCE_ID }.map { it.channel.key }.distinct() }
+    val guideKeys = remember(matches) { matches.filter { !SportsAddonSource.isStreamSource(it.channel.sourceId) }.map { it.channel.key }.distinct() }
     LaunchedEffect(ev.id, guideKeys, now / 60_000L) {
         if (ev.state == GameState.POST || guideKeys.isEmpty()) return@LaunchedEffect
         guideNow = runCatching { viewModel.repo.nowAndNext(guideKeys).mapValues { it.value.first } }.getOrDefault(guideNow)

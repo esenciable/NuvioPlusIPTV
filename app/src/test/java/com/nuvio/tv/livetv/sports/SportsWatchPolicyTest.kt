@@ -328,6 +328,29 @@ class SportsWatchPolicyTest {
         assertFalse(SportsWatchPolicy.lookupOvertimeAddons(recent.copy(state = GameState.PRE), now))
     }
 
+    @Test fun `our own addon's links count as stream channels even with no add-on installed`() {
+        // The feed's links are ours, not an add-on the viewer switches on: requiring an enabled
+        // add-on prefix made them un-playable — they showed in the grid and refused to open.
+        val ours = channel("esencial-sport:rb_1:0").copy(sourceId = SportsEsencialAddon.SOURCE_ID)
+
+        assertTrue(rules().permitsAddon(ours))
+        assertTrue(SportsAddonSource.isStreamSource(ours.sourceId))
+    }
+
+    @Test fun `a user addon's channel still needs its add-on switched on`() {
+        val addonChannel = channel("addon:1:2:0").copy(sourceId = SportsAddonSource.SOURCE_ID)
+
+        assertFalse(rules().permitsAddon(addonChannel))
+        assertTrue(rules(addons = setOf("addon:1:")).permitsAddon(addonChannel))
+    }
+
+    @Test fun `only sports streams are excluded from the playlist side`() {
+        assertTrue(SportsAddonSource.isStreamSource(SportsAddonSource.SOURCE_ID))
+        assertTrue(SportsAddonSource.isStreamSource(SportsEsencialAddon.SOURCE_ID))
+        assertFalse(SportsAddonSource.isStreamSource("playlist"))
+        assertFalse(SportsAddonSource.isStreamSource(""))
+    }
+
     private fun rules(
         user: LiveUserState = LiveUserState(),
         live: LiveTvSettings = LiveTvSettings(),

@@ -665,7 +665,7 @@ fun LiveTvPlayerScreen(
     }
     // A game's add-on streams play only when that add-on is still on (and the channel rules allow it).
     fun offerAsBackup(ch: LiveChannel): Boolean =
-        if (ch.sourceId == com.nuvio.tv.livetv.sports.SportsAddonSource.SOURCE_ID) sports.mayPlay(ch) else viewModel.canOfferAsBackup(ch)
+        if (com.nuvio.tv.livetv.sports.SportsAddonSource.isStreamSource(ch.sourceId)) sports.mayPlay(ch) else viewModel.canOfferAsBackup(ch)
     // Add-on streams arrive a moment after the game is found: the lists follow them.
     val sportsMatches = sportsRepo?.matches?.collectAsStateWithLifecycle()?.value
     val gameBackups = remember(backupBase?.key, backupListBase != null, panelFull, playback.catchupTitle, backupsTick, dialog, backups, sportsMatches) {
@@ -1588,7 +1588,7 @@ fun LiveTvPlayerScreen(
                 playingKey = playback.channelKey,
                 modifier = Modifier.align(Alignment.CenterEnd),
                 // An add-on stream has no channel options (record, favorites, rename…).
-                onLongPress = { ch -> if (ch.sourceId != com.nuvio.tv.livetv.sports.SportsAddonSource.SOURCE_ID) backupMenuFor = ch },
+                onLongPress = { ch -> if (!com.nuvio.tv.livetv.sports.SportsAddonSource.isStreamSource(ch.sourceId)) backupMenuFor = ch },
                 menuOpen = backupMenuFor != null,
                 onPick = { ch ->
                     if (keepBackupsOpen(ch)) return@LiveTvBackupFlyout
@@ -1959,7 +1959,7 @@ fun LiveTvPlayerScreen(
             gameGuide = { ch -> gameBackups?.guideFor(ch, viewModel.currentProgram(ch.key), System.currentTimeMillis(), settings.use24HourClock) },
             playingKey = playback.channelKey,
             startKey = backupMenuLastKey,
-            onLongPress = { ch -> if (ch.sourceId != com.nuvio.tv.livetv.sports.SportsAddonSource.SOURCE_ID) { backupMenuFor = ch; backupMenuLastKey = ch.key } },
+            onLongPress = { ch -> if (!com.nuvio.tv.livetv.sports.SportsAddonSource.isStreamSource(ch.sourceId)) { backupMenuFor = ch; backupMenuLastKey = ch.key } },
             settings = settings,
             playlistNames = playlistNamesForBackups,
             nowTitle = { key -> viewModel.currentProgram(key)?.title },

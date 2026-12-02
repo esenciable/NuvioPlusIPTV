@@ -456,6 +456,16 @@ class SportsAddonSource @Inject constructor(
     companion object {
         const val SOURCE_ID = "addon:sports"
 
+        /**
+         * Whether a channel is a sports STREAM rather than a channel of a playlist or the guide.
+         * Two origins qualify: the user's add-ons ([SOURCE_ID]) and our own addon, whose links are
+         * read from its feed ([SportsEsencialAddon.SOURCE_ID]). Both are minted per game, carry no
+         * guide, and cannot be a backup for a playlist channel — every site that asks "is this a
+         * sports stream?" must ask it here, or a link shows up and refuses to open.
+         */
+        internal fun isStreamSource(sourceId: String): Boolean =
+            sourceId == SOURCE_ID || sourceId == SportsEsencialAddon.SOURCE_ID
+
         /** Recommended when a finished game has no replays and you don't have it. */
         const val NUVIO_SPORTS_NAME = "Nuvio Live Sports"
         const val NUVIO_SPORTS_SITE = "nuviosports.xyz"

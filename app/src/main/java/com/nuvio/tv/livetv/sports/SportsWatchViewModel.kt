@@ -211,8 +211,8 @@ class SportsWatchViewModel @Inject constructor(
         snapshot: PermissionSnapshot,
         currentRules: SportsWatchRules,
     ): LiveChannel? {
-        if (candidate.sourceId == SportsAddonSource.SOURCE_ID) {
-            // Synthetic addon channels are absent from the playlist store. Public Sports matches
+        if (SportsAddonSource.isStreamSource(candidate.sourceId)) {
+            // Synthetic sports channels are absent from the playlist store. Public Sports matches
             // are their authority; removal/replacement must not keep an older URL or headers alive.
             val published = repo.matches.value.values.asSequence().flatMap { it.asSequence() }
                 .firstOrNull { it.channel.key == candidate.key }?.channel ?: return null

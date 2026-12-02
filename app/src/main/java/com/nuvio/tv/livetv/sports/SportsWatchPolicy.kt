@@ -45,9 +45,14 @@ internal data class SportsWatchRules(
         return true
     }
 
-    fun permitsAddon(channel: LiveChannel): Boolean =
-        channel.sourceId == SportsAddonSource.SOURCE_ID &&
+    fun permitsAddon(channel: LiveChannel): Boolean = when (channel.sourceId) {
+        // A user add-on's channel: it must belong to an add-on that is still switched on.
+        SportsAddonSource.SOURCE_ID ->
             enabledAddonPrefixes.any { channel.key.startsWith(it) } && permits(channel)
+        // Our own addon's links, read from its feed: no add-on to be switched on, so no prefix.
+        SportsEsencialAddon.SOURCE_ID -> permits(channel)
+        else -> false
+    }
 }
 
 /** Uses already matched Sports sources; it never searches the guide or opens a player. */
@@ -77,7 +82,7 @@ internal object SportsWatchPolicy {
     fun endedChannels(
         allowed: List<LiveChannel>, matches: List<ChannelMatch>, freshAddons: List<LiveChannel>,
     ): EndedChannels {
-        val playlists = allowed.filter { it.sourceId != SportsAddonSource.SOURCE_ID }
+        val playlists = allowed.filter { !SportsAddonSource.isStreamSource(it.sourceId) }
         val byKey = playlists.associateBy { it.key }
         val addons = freshAddons.distinctBy { it.key }
         val suggested = matches.mapNotNull { byKey[it.channel.key] } + addons

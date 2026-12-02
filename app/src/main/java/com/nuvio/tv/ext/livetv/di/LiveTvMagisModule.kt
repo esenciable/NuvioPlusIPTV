@@ -10,6 +10,7 @@ import com.nuvio.tv.ext.livetv.data.NativeLiveSources
 import com.nuvio.tv.ext.livetv.data.NativeVodSources
 import com.nuvio.tv.ext.livetv.platform.DataStoreMagisConfigStore
 import com.nuvio.tv.ext.livetv.platform.DataStoreMagisSessionStore
+import com.nuvio.tv.ext.livetv.platform.StoredSessionRecovery
 import com.nuvio.tv.ext.livetv.magis.MagisConfigProvider
 import com.nuvio.tv.ext.livetv.magis.MagisConfigStore
 import com.nuvio.tv.ext.livetv.magis.MagisCryptoHolder
@@ -101,14 +102,37 @@ object LiveTvMagisModule {
         remoteConfig.start(CoroutineScope(SupervisorJob() + Dispatchers.IO))
         if (holder.get() == null) return null
         val store = DataStoreMagisSessionStore(context)
+        // The session is built AFTER the portal (the portal takes the renewal hook), so the hook
+        // resolves it lazily — same instance, one identity.
+        lateinit var renewedSession: MagisSession
         val portal = MagisPortalClient(
             configProvider = { provider.current },
             cryptoProvider = { holder.get() },
             // The portal signs every body with the minted device's sn; the session mints it and
             // changes it live, so it is READ per call, never captured.
             snProvider = { store.read()?.sn.orEmpty() },
+            // Host rotation recovery: the portal retires hosts, and the retired ones answer
+            // `portal200001` (版本已停止使用). That answer invalidates the cached config, fetches
+            // the fresh document WITHOUT waiting for the TTL, and the client retries the call
+            // once against the new hosts — otherwise the app sat on an empty Magis list, with
+            // nothing in logcat, until the next install.
+            refreshConfig = {
+                remoteConfig.invalidate()
+                remoteConfig.refresh(force = true)
+            },
+            // The SAME signal also invalidates the persisted session: its `sn` was minted against
+            // the retired portal and does not exist on the new hosts, so a retry carrying it
+            // repeated the rejection ("la recuperación de config no alcanzó" in logcat). The
+            // client drops it, refreshes the config, activates a new device ONCE and only then
+            // retries — with the new `sn`.
+            sessionRecovery = StoredSessionRecovery(
+                store = store,
+                clearStored = { store.clear() },
+                session = { renewedSession },
+            ),
         )
-        return MagisPortalStack(portal = portal, session = MagisSession(portal, store, MagisDevice(AndroidMagisCryptoPort)))
+        renewedSession = MagisSession(portal, store, MagisDevice(AndroidMagisCryptoPort))
+        return MagisPortalStack(portal = portal, session = renewedSession)
     }
 
     /**

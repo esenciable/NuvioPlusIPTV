@@ -262,6 +262,87 @@ class MagisRemoteConfigTest {
         }
     }
 
+    // --- explicit invalidation: a stale config must never wait for the TTL -----
+
+    @Test(timeout = 5_000)
+    fun `invalidate releases the TTL so the next refresh fetches again`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody(validDoc(host = "first.host")))
+        server.enqueue(MockResponse().setBody(validDoc(host = "second.host")))
+        server.start()
+        try {
+            val provider = MagisConfigProvider(diskConfig)
+            val remote = MagisRemoteConfig(provider, FakeStore(diskConfig), url = server.url("/c.json").toString())
+
+            remote.refreshIfNeeded()
+            assertEquals(listOf("first.host"), provider.current.hosts)
+            remote.refreshIfNeeded() // inside the interval: throttled
+            assertEquals(1, server.requestCount)
+
+            remote.invalidate()
+            remote.refreshIfNeeded()
+
+            assertEquals("la invalidación libera el TTL", 2, server.requestCount)
+            assertEquals(listOf("second.host"), provider.current.hosts)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `refresh with force skips the TTL even without an invalidation`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody(validDoc(host = "first.host")))
+        server.enqueue(MockResponse().setBody(validDoc(host = "second.host")))
+        server.start()
+        try {
+            val provider = MagisConfigProvider(diskConfig)
+            val remote = MagisRemoteConfig(provider, FakeStore(diskConfig), url = server.url("/c.json").toString())
+
+            remote.refreshIfNeeded()
+            val forced = remote.refresh(force = true)
+
+            assertEquals("el fetch forzado no espera el TTL", 2, server.requestCount)
+            assertEquals(listOf("second.host"), forced?.hosts)
+            assertEquals(listOf("second.host"), provider.current.hosts)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `a FAILED forced refresh returns null and keeps the last good config untouched`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody(validDoc()))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.start()
+        try {
+            val store = FakeStore(diskConfig)
+            val provider = MagisConfigProvider(diskConfig)
+            val logs = mutableListOf<String>()
+            val remote = MagisRemoteConfig(
+                provider,
+                store,
+                url = server.url("/c.json").toString(),
+                log = { logs += it },
+            )
+
+            remote.refreshIfNeeded()
+            val adopted = provider.current
+            assertEquals(1, store.saveCount)
+
+            remote.invalidate()
+            val result = remote.refresh(force = true)
+
+            assertNull("un refetch fallido no devuelve config", result)
+            assertSame("el último config bueno NO se pisa", adopted, provider.current)
+            assertEquals("no se reescribe el disco con un fallo", 1, store.saveCount)
+            assertTrue("el fallo queda diagnosticable: $logs", logs.isNotEmpty())
+        } finally {
+            server.shutdown()
+        }
+    }
+
     // --- crypto holder: rebuild ONLY on key change ----------------------------
 
     @Test(timeout = 5_000)

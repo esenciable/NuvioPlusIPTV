@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.nuvio.tv.ext.livetv.magis.MagisConfigStore
+import com.nuvio.tv.ext.livetv.magis.MagisResult
 import com.nuvio.tv.ext.livetv.magis.MagisRuntimeConfig
+import com.nuvio.tv.ext.livetv.magis.MagisSession
 import com.nuvio.tv.ext.livetv.magis.MagisSessionStore
 import com.nuvio.tv.ext.livetv.magis.StoredSession
 import com.nuvio.tv.ext.livetv.magis.parseMagisConfig
@@ -61,12 +63,59 @@ internal class DataStoreMagisSessionStore(context: Context) : MagisSessionStore 
         )
     }
 
+    /**
+     * Drops the WHOLE session, `sn` included: it was minted against the portal that just rotated,
+     * and the new hosts don't know it — reusing it is what made the config recovery repeat the
+     * same `portal200001`. Deliberately NOT part of [MagisSessionStore]: dropping the identity is
+     * a recovery decision (see [StoredSessionRecovery]), not something the session layer does on
+     * its own.
+     */
+    fun clear() {
+        runBlocking {
+            dataStore.edit { prefs ->
+                prefs.remove(KEY_USER_ID)
+                prefs.remove(KEY_USER_TOKEN)
+                prefs.remove(KEY_SN)
+            }
+        }
+    }
+
     private companion object {
         const val FILE = "magis_session"
         const val READ_TIMEOUT_MS = 2_000L
         val KEY_USER_ID = stringPreferencesKey("magis_user_id")
         val KEY_USER_TOKEN = stringPreferencesKey("magis_user_token")
         val KEY_SN = stringPreferencesKey("magis_sn")
+    }
+}
+
+/**
+ * [MagisSessionRecovery] over the real store and session. It lives next to the persistence
+ * because what it owns is the PERSISTED identity: dropping the old one and minting the new one is
+ * a single step — a half-done renewal (old `sn` kept, or `v3/snToken` answered but `v8/active`
+ * rejected) is exactly what left the retry failing with the dead credential.
+ */
+internal class StoredSessionRecovery(
+    private val store: MagisSessionStore,
+    /** Drops the persisted session; the DataStore-backed store implements it as `clear()`. */
+    private val clearStored: () -> Unit,
+    /** Resolved lazily: the session is built over the very portal that takes this hook. */
+    private val session: () -> MagisSession,
+) : MagisSessionRecovery {
+
+    override fun clear() = clearStored()
+
+    override fun current(): StoredSession? = store.read()
+
+    override suspend fun renew(): MagisResult<Unit> {
+        // A renewal never inherits a previous identity, even if the caller's invalidation did
+        // not reach the disk.
+        if (store.read() != null) clearStored()
+        val renewed = session().ensureAnonymous()
+        // A HALF renewal is worse than none: the next launch would reactivate a device the new
+        // portal never confirmed. Only a full one (new `sn` + token) survives.
+        if (renewed !is MagisResult.Ok) clearStored()
+        return renewed
     }
 }
 

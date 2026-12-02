@@ -14,13 +14,19 @@ package com.nuvio.tv.ext.livetv.magis
 internal class MagisDevice(private val port: MagisCryptoPort) {
 
     /**
-     * The fingerprint `v3/snToken` expects (`SnTokenBean` in the decompiled app). The original
-     * app sends the phone's real data; here go the emulator's fixed fields with the
-     * identifying ones randomized — two fingerprints would be two devices, and the portal
-     * hands out one device per fingerprint.
+     * The fingerprint `v3/snToken` expects (`SnTokenBean` in the decompiled app), built exactly
+     * as the WORKING web client builds it (`createDeviceFingerprint()` in
+     * `apps/nuvio-tv-web/js/core/magis/magisSession.js`) and sent flat into `v3/snToken` AND
+     * `v8/active`.
+     *
+     * Built ONCE per device: the web creates it once per session and spreads that same dict into
+     * both calls of the handshake, because the activation has to describe the SAME device the
+     * mint just introduced. A fingerprint that drifted between the two described two devices and
+     * the portal rejected the handshake with `版本已停止使用`. The field lengths are the web's too
+     * (`androidId` 8 hex chars, `cpuId`/`serialNumber` 16).
      */
-    fun hardwareFingerprint(): Map<String, Any?> = mapOf(
-        "androidId" to randomHex(8),
+    private val fingerprint: Map<String, Any?> = mapOf(
+        "androidId" to randomHex(4),
         "board" to "goldfish_arm64",
         "brand" to "google",
         "cpuAbi" to "arm64-v8a",
@@ -42,6 +48,9 @@ internal class MagisDevice(private val port: MagisCryptoPort) {
         "verId" to "",
         "wifiMac" to randomMac(),
     )
+
+    /** This device's fingerprint, stable for the whole life of the instance. */
+    fun hardwareFingerprint(): Map<String, Any?> = fingerprint
 
     /**
      * This device's `sn`: the portal's own when it returned one, otherwise derived from the

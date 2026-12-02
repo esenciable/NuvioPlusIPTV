@@ -75,11 +75,13 @@ internal class MagisSession(
 
     /**
      * `v3/snToken` with a hardware fingerprint → `sn = md5(snToken + salt)` → `v8/active`.
-     * The fingerprint is randomized on every minting: the portal hands out one device per
-     * fingerprint, and two devices with the same fingerprint would be the same device.
+     *
+     * The mint introduces the device, so it goes out with `sn: ""` — never with the `sn` of a
+     * device the portal just declared dead (`ensureAnonymous` only gets here after that). The web
+     * does the same: `createDeviceDict(config, "")`.
      */
     private suspend fun mintDevice(): MagisResult<Unit> {
-        val r = portal.call("v3/snToken", device.hardwareFingerprint(), baseFields = false)
+        val r = portal.call("v3/snToken", device.hardwareFingerprint(), baseFields = false, sn = "")
         val j = r.getOrNull() ?: return r.map { }
         val snToken = j.optString("snToken").takeIf { it.isNotBlank() }
             ?: return MagisResult.PortalError("snToken_failed", "el portal no devolvió snToken")
@@ -104,7 +106,7 @@ internal class MagisSession(
             // Only STBs with /system/etc/.UCERT carry these.
             "matadata" to "",
             "signdata" to "",
-        )
+        ) + device.hardwareFingerprint()
         val r = portal.call("v8/active", bean, baseFields = false)
         val j = r.getOrNull() ?: return r.map { }
         if (j.optString("userToken").isBlank()) {

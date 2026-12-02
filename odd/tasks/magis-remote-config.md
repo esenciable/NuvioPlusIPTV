@@ -161,3 +161,56 @@ conflictos.
   distinta de la nuestra. Hay que decidir si convive o si se reemplaza.
 - 2577 archivos cambiados implican que cualquier resolución “a mano” es una fuente de regresiones:
   cada unidad portada debe compilar y pasar sus tests antes de la siguiente.
+
+## El port a upstream 1.2 (cerrado, verificado)
+
+Rama `feat/magis-on-upstream-1.2`, pusheada. Base `upstream/main` (2136 commits más nuevo).
+
+```
+9c9677d6a  feat(magis): port the native Magis source onto upstream 1.2
+7472a82bb  test(magis): carry the native live source tests onto the new base
+c0134a7bb  feat(livetv): restore the native live sources merge on upstream 1.2  (PremiumTV)
+c3495ad48  test(livetv): let the recording scheduler ask the native sources
+6aa6d80b6  feat(sports): read our own addon's links from its feed
+```
+
+**Verificación alcanzada**: `assembleFullDebug`, `packageFullDebug` y `assembleFullRelease`
+(`1.2.0-beta.4.4`, 19m por R8) compilan; **153 tests** de `ext.livetv`, **305** del set ext+data y
+**87** del paquete `record`, todos verdes. Instalado y funcionando en el Mi Box del dueño.
+
+**Lo que no hay que volver a investigar**:
+
+- Upstream **no** tiene `app/src/main/java/com/nuvio/tv/ext/`: el Magis porta **por copia**, no por
+  merge. De nuestros 93 archivos sólo 18 colisionan con upstream.
+- La resolución **nativa va antes** de `AddonChannels.isRef()` en `play()`; al revés, un canal Magis
+  cae en la rama de addon y queda en negro **sin error**.
+- Nuestro `playResolved` colisionaba con el de upstream: quedó `playNativeResolved`.
+- **18 fallos de la suite son preexistentes de upstream**, medidos en worktree aislado sobre
+  `upstream/main` puro: `OnDemandHomeViewModelTest` (11), `LocalTsPlaylistTrackerTest` (3),
+  `SportsParserReuseTest`, `ContinuousTsMediaSourceTest`, `LiveTvDecoderRecoveryTest`,
+  `StalkerMimeProbeTest`. No son nuestros y no se tocan.
+- El cache de Gradle de la Mac está poblado con **nuestra** rama: con `--offline` upstream no
+  compila (`:app:extractDvrFfmpeg` resuelve un `.aar` detached en configuración). Se resuelve con
+  **una corrida con red** y después `--offline` vuelve a funcionar.
+- Un worktree aislado necesita `local.properties` copiado a mano (está gitignoreado).
+
+## Magis: el bloqueo real (medido, no supuesto)
+
+`portal200001` (`版本已停止使用`) **no** significa host retirado. Nueve hosts distintos lo devuelven
+con las cabeceras byte a byte idénticas a las de la app viva, y **la app oficial tampoco activaba con
+el mod**. El gate es **vinculación versión/tenant por aparato**.
+
+- El cliente oficial **sí funciona** en el AVD rooteado: lista `La Granja VIP`, `GH VIP S9 HD`,
+  `ECDF`, `NBA Eventos`.
+- Su portal vigente, obtenido por `tcpdump` en el guest (SNI en claro aunque use DoH):
+  **`brkhzs.udigkkrc.com`**. Con ese host nuestro cliente **sigue** siendo rechazado.
+- Inyectar la sesión del cliente oficial (`key_user_id`, `KEY_SP_SN`, `portal_code` leídos con root
+  de `cache.config.xml` y `config.xml`) **tampoco** alcanza: el vínculo es por aparato.
+- La firma `X-Request-Trace` + `X-Client-Meta` (MD5(UUID+salt), salt en `zb/a.java:78-95`) se probó
+  con y sin ella: **no era el bloqueo**.
+- Identidad real del wire: `apk=com.android.msandroid`, `apkVer=49920`, `spkgVer=2025-08-07
+  05:40:11_36_16_` (log `XUPER_HEADERS` y la base local del aparato). El config quedó en `49920`
+  (`esencial-providers` 0e7bb85).
+
+**Conclusión**: Magis sólo acepta a su propio cliente. No hay nada del lado del código que lo
+habilite; hace falta que el proveedor habilite el tenant o cambiar de fuente.

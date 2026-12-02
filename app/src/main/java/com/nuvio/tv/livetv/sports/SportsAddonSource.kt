@@ -82,6 +82,12 @@ class SportsAddonSource @Inject constructor(
         val vodAddons = installed.filter { a -> a.catalogs.any { isVodCatalog(it) && usableForVod(it) } }
             .map { it.displayName }.distinct()
         val suggest = all != null && all.none { isNuvioSports(it.id, it.baseUrl) }
+        // Our own sports addon answers through its feed, not through a catalog: asked in parallel
+        // with the user's add-ons, so its links show up even when it publishes no catalog at all.
+        val ours = async {
+            if (replays) emptyList()
+            else runCatching { SportsEsencialAddon.matches(ev) }.getOrDefault(emptyList())
+        }
         val parts = arrayOfNulls<Found>(installed.size)
         val lock = Any()
         fun soFar(): Found {
@@ -103,7 +109,16 @@ class SportsAddonSource @Inject constructor(
                 }
             }
         }.awaitAll()
-        synchronized(lock) { soFar() }
+        val own = ours.await()
+        synchronized(lock) {
+            val done = parts.filterNotNull()
+            Found(
+                live = done.flatMap { it.live } + own,
+                vod = done.flatMap { it.vod },
+                vodAddons = vodAddons,
+                suggestNuvioSports = suggest,
+            )
+        }
     }
 
     /**

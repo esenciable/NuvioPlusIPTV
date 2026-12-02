@@ -126,3 +126,38 @@ recuperaciones durante N minutos y devolver el error tipado directamente.
 **Pendiente 3 — el mismo defecto de handshake está en `nuvio-mobile`** (`androidId` de 16,
 fingerprint por llamada, `v8/active` sin fingerprint). Si comparte `appId` y config, puede
 reintroducir el rechazo al mintear desde su propia instalación.
+
+## Integración con upstream (homelessbrian) — medición del 27/11
+
+Upstream real: `github.com/homelessbrian/NuvioPlusIPTV` (nuestro fork: `esenciable/NuvioPlusIPTV`).
+
+```
+upstream/main ......... 2136 commits adelante, 2577 archivos tocados
+nuestra rama .......... 52 commits propios desde la base 50e713e33
+                        («Add Live TV (multi M3U/EPG, TiviMate-style guide)»)
+ext/livetv/magis ...... 0 archivos en upstream → el Magis nativo es 100% nuestro
+```
+
+**Conclusión:** esto no es un `git pull`. Upstream reescribe 2577 archivos y **no contiene
+nuestro Magis nativo**, así que integrar exige preservar y re-aplicar la feature, no solo resolver
+conflictos.
+
+### Estrategia recomendada (segura)
+
+1. **Inventario primero**: clasificar los 52 commits propios (¿Magis nativo? ¿ACB/EuroLeague?
+   ¿ajustes de branding?) y separarlos de la base del fork.
+2. **Rama nueva desde `upstream/main`**, no merge sobre la rama vieja: el merge directo arrastra
+   conflictos en archivos compartidos que ya cambiaron de sitio.
+3. **Portar por unidad**: cada commit propio se re-aplica o se reescribe sobre la base nueva;
+   Magis nativo entra como una unidad (sus 15 archivos de `ext/livetv/magis` + wiring DI + hook
+   del player).
+4. **Verificar**: `assembleFullRelease` + la suite `*com.nuvio.tv.ext.livetv.magis.*` (138 tests) +
+   prueba en el aparato antes de publicar.
+5. **No empujar la rama vieja**: `feat/magis-live-native` queda como respaldo congelado.
+
+### Riesgo
+
+- El port puede tocar la capa de TV en vivo de upstream (su Live TV multi-M3U/EPG), que es
+  distinta de la nuestra. Hay que decidir si convive o si se reemplaza.
+- 2577 archivos cambiados implican que cualquier resolución “a mano” es una fuente de regresiones:
+  cada unidad portada debe compilar y pasar sus tests antes de la siguiente.

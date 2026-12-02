@@ -32,6 +32,9 @@ class RecordingScheduleGuideTest {
         every { context.getSystemService(Context.ALARM_SERVICE) } returns null
         coEvery { prefs.currentSettings() } returns LiveTvSettings(epgOffsetMinutes = 30)
         every { repository.channels } returns MutableStateFlow(listOf(channel))
+        // The scheduler asks the native sources whether they own the channel before scheduling it;
+        // these are playlist channels, so nothing owns them.
+        every { repository.nativeResolverFor(any()) } returns null
         return LiveTvRecordingScheduler(context, recorder, repository, prefs)
     }
 

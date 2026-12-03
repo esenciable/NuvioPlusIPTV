@@ -31,6 +31,11 @@ internal object SportsEsencialAddon {
     const val SOURCE_ID = "esencial-sport"
     const val SOURCE_NAME = "Esencial Sport"
 
+    /** The host this add-on lives on, to recognise it among the viewer's installed add-ons. */
+    fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/').lowercase()
+
+    fun host(): String = hostOf(BASE_URL)
+
     /** The same weight the add-on catalog path gives its own streams. */
     private const val SCORE = 100
     private const val TTL_MS = 60_000L
@@ -130,38 +135,58 @@ internal object SportsEsencialAddon {
     }
 
     /** The links of [game] as channels the Sports page can list. */
-    suspend fun matches(game: SportsEvent): List<ChannelMatch> {
+    /**
+     * The links of [game] as channels the Sports page can list.
+     *
+     * [addonBaseUrl] is the installed add-on's own address (the one the app already knows), so the
+     * rows carry the SAME identity an add-on channel carries: `sourceId` is the add-on source and
+     * the key starts with the add-on's prefix. Inventing a source id of our own meant the player,
+     * `freshSource` and `permitsAddon` all failed to recognise the row and the link never opened.
+     */
+    suspend fun matches(game: SportsEvent, addonBaseUrl: String? = null, addonName: String? = null): List<ChannelMatch> {
         val event = match(game, events()) ?: return emptyList()
-        return rowsFor(event.id, streams(event.id))
+        return rowsFor(event.id, streams(event.id), addonBaseUrl, addonName)
     }
 
     /** One row per link, with the provider it resolved on, so three links are three rows. */
-    internal fun rowsFor(eventId: String, streams: List<Stream>): List<ChannelMatch> =
-        streams.mapIndexed { index, stream ->
+    internal fun rowsFor(
+        eventId: String,
+        streams: List<Stream>,
+        addonBaseUrl: String? = null,
+        addonName: String? = null,
+    ): List<ChannelMatch> {
+        // With the add-on installed, its identity is used verbatim: that is what the rest of the
+        // app recognises as "a sports stream from an add-on".
+        val asAddon = addonBaseUrl != null
+        val prefix = if (asAddon) "addon:" + Integer.toHexString(addonBaseUrl.hashCode()) + ":" else "$SOURCE_ID:"
+        val sourceId = if (asAddon) SportsAddonSource.SOURCE_ID else SOURCE_ID
+        val sourceName = addonName?.takeIf { it.isNotBlank() } ?: SOURCE_NAME
+        return streams.mapIndexed { index, stream ->
             ChannelMatch(
                 channel = LiveChannel(
-                    key = "$SOURCE_ID:$eventId:$index",
-                    sourceId = SOURCE_ID,
-                    sourceName = SOURCE_NAME,
+                    key = "$prefix$eventId:$index",
+                    sourceId = sourceId,
+                    sourceName = sourceName,
                     name = stream.label,
                     tvgId = null,
                     tvgName = null,
                     logo = null,
-                    groupId = SOURCE_ID,
-                    group = "Deportes",
-                    number = index + 1,
+                    groupId = if (asAddon) SportsAddonSource.SOURCE_ID else SOURCE_ID,
+                    group = if (asAddon) sourceName else "Deportes",
+                    number = if (asAddon) 0 else index + 1,
                     url = stream.url,
                     headers = emptyMap(),
                     catchup = null,
                     drm = null,
                 ),
                 score = SCORE,
-                how = SOURCE_NAME,
+                how = sourceName,
                 program = null,
                 quality = SportsMatcher.nameQuality(stream.label),
                 catchup = false,
             )
         }
+    }
 
     internal fun parseEvents(raw: String): List<Event> {
         val doc = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()

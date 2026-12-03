@@ -84,9 +84,16 @@ class SportsAddonSource @Inject constructor(
         val suggest = all != null && all.none { isNuvioSports(it.id, it.baseUrl) }
         // Our own sports addon answers through its feed, not through a catalog: asked in parallel
         // with the user's add-ons, so its links show up even when it publishes no catalog at all.
+        // When the viewer has it installed, its own identity is reused for the rows, which is what
+        // the player and the permission checks recognise as "a stream from an add-on".
+        val ourAddon = installed.firstOrNull {
+            SportsEsencialAddon.hostOf(it.baseUrl) == SportsEsencialAddon.host()
+        }
         val ours = async {
             if (replays) emptyList()
-            else runCatching { SportsEsencialAddon.matches(ev) }.getOrDefault(emptyList())
+            else runCatching {
+                SportsEsencialAddon.matches(ev, ourAddon?.baseUrl, ourAddon?.displayName)
+            }.getOrDefault(emptyList())
         }
         val parts = arrayOfNulls<Found>(installed.size)
         val lock = Any()

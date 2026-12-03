@@ -66,6 +66,36 @@ class SportsEsencialAddonTest {
         assertNotEquals(rows[0].channel.key, rows[1].channel.key)
     }
 
+    @Test fun `with the add-on installed the rows carry the add-on's own identity`() {
+        // The player, freshSource and permitsAddon only recognise a sports stream by the identity
+        // an installed add-on produces: sourceId "addon:sports" and a key under its prefix.
+        val baseUrl = "https://esencialsport.attendanceos.app/manifest.json"
+        val rows = SportsEsencialAddon.rowsFor(
+            eventId = "rb_1",
+            streams = listOf(SportsEsencialAddon.Stream("Esencial Sport · TyR", "https://a.example/1")),
+            addonBaseUrl = baseUrl,
+            addonName = "Esencial Sport",
+        )
+
+        assertEquals(1, rows.size)
+        assertEquals(SportsAddonSource.SOURCE_ID, rows[0].channel.sourceId)
+        assertEquals(
+            "addon:" + Integer.toHexString(baseUrl.hashCode()) + ":rb_1:0",
+            rows[0].channel.key,
+        )
+        assertEquals(0, rows[0].channel.number)
+    }
+
+    @Test fun `without one, the link still lists under our own source`() {
+        val rows = SportsEsencialAddon.rowsFor(
+            eventId = "rb_1",
+            streams = listOf(SportsEsencialAddon.Stream("Esencial Sport", "https://a.example/1")),
+        )
+
+        assertEquals(SportsEsencialAddon.SOURCE_ID, rows[0].channel.sourceId)
+        assertEquals("esencial-sport:rb_1:0", rows[0].channel.key)
+    }
+
     // ---------------------------------------------------------------- the feed
 
     @Test fun `the feed is read from events and from matches`() {

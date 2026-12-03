@@ -36,6 +36,8 @@ import com.nuvio.tv.core.streams.supportsStreamResource
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.StreamRepository
+import com.nuvio.tv.ext.livetv.data.NativeVodSources
+import com.nuvio.tv.ext.livetv.data.toAddonStreamGroups
 import com.nuvio.tv.livetv.model.SourceLookupReport
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -74,7 +76,14 @@ class StreamRepositoryImpl @Inject constructor(
     private val usenetSourceSettings: UsenetSourceSettings,
     private val builtInUsenetService: BuiltInUsenetService,
     private val serverStreams: ServerStreams,
-    private val networkRecovery: com.nuvio.tv.core.network.SourceNetworkRecovery
+    private val networkRecovery: com.nuvio.tv.core.network.SourceNetworkRecovery,
+    /**
+     * Las fuentes nativas de VOD (una sola dependencia, la lista entera), al lado de los addons y
+     * los scrapers: cada fuente emite su propio grupo con su propio nombre. El valor por defecto es
+     * la lista VACÍA para que un build sin fuentes nativas —y cualquier test que no las nombre— se
+     * comporte exactamente como antes de este seam.
+     */
+    private val nativeVodSources: NativeVodSources = NativeVodSources(emptyList())
 ) : StreamRepository {
     private val streamSearchSessions = StreamSearchSessionCache(networkGeneration = { networkRecovery.generation.value })
     private val addonSearchIds = AtomicInteger()
@@ -156,6 +165,9 @@ class StreamRepositoryImpl @Inject constructor(
                     } else {
                         serverStreams.sources(type, videoId, season, episode, forceRefresh)
                     },
+                    // A native server item is served by its own connection: the native VOD
+                    // sources answer catalogue ids, not a server's item id.
+                    nativeVodSources = if (isNativeServerRequest) NativeVodSources(emptyList()) else nativeVodSources,
                     priorityBingeGroup = priorityBingeGroup,
                     preferredPluginOnly = preferredPluginOnly,
                     continuePluginOnly = continuePluginOnly,
@@ -262,6 +274,7 @@ class StreamRepositoryImpl @Inject constructor(
         usenetSources: UsenetSourceConfiguration,
         hasCompatiblePlugins: Boolean,
         serverSources: List<ServerStreamSource>,
+        nativeVodSources: NativeVodSources,
         priorityBingeGroup: String?,
         preferredPluginOnly: Boolean,
         continuePluginOnly: Boolean,
@@ -288,7 +301,9 @@ class StreamRepositoryImpl @Inject constructor(
             val reports = arrayOfNulls<AddonLookupOutcome>(streamAddons.size)
             val remainingAddons = AtomicInteger(streamAddons.size)
 
+            val nativeVodNames = nativeVodSources.configuredSources().map { it.name }
             val attemptedAddonNames = streamAddons.map { it.value.displayName } + retryServers.map { it.value.name } +
+                nativeVodNames +
                 if (usenetSources.ready) listOf(BuiltInUsenetService.GROUP_NAME) else emptyList()
             val attemptedFailures = java.util.Collections.synchronizedList(
                 mutableListOf<StreamAttemptFailure>()
@@ -301,8 +316,11 @@ class StreamRepositoryImpl @Inject constructor(
                 // Channel to receive results as they complete
                 val resultChannel = Channel<AddonStreams>(Channel.UNLIMITED)
                 
-                // Track number of pending jobs
-                val totalJobs = streamAddons.size + 2 + retryServers.size
+                // Track number of pending jobs. The +3 is the three jobs launched below no matter
+                // what this request is: the built-in Usenet group, the local plugins, and the
+                // native VOD sources. A job that is counted here but never launches (each returns
+                // early in its `try`) still reaches its `finally`, so the count stays exact.
+                val totalJobs = streamAddons.size + 3 + retryServers.size
                 val completedJobs = java.util.concurrent.atomic.AtomicInteger(0)
 
                 launch {
@@ -440,6 +458,41 @@ class StreamRepositoryImpl @Inject constructor(
                             if (completedJobs.incrementAndGet() >= totalJobs) {
                                 resultChannel.close()
                             }
+                        }
+                    }
+                }
+
+                // Native VOD sources: one group per source, beside the addon and scraper groups.
+                // resolveConfigured is the one that isolates a dead source (it contributes
+                // nothing), so this job only has to hand back what resolved.
+                launch {
+                    try {
+                        if (nativeVodNames.isEmpty()) return@launch
+                        val groups = nativeVodSources.resolveConfigured(
+                            type = type,
+                            videoId = videoId,
+                            season = season,
+                            episode = episode,
+                            onError = { source, error ->
+                                Log.w(TAG, "Native VOD source ${source.name} failed: ${error.javaClass.simpleName}")
+                            }
+                        ).toAddonStreamGroups()
+                        groups.forEach { resultChannel.send(it) }
+                        SourceLookupReport.record(
+                            reportLabel,
+                            "native vod: ${groups.size} of ${nativeVodNames.size} configured source(s) with streams" +
+                                groups.joinToString(
+                                    separator = ",",
+                                    prefix = if (groups.isEmpty()) "" else " ",
+                                ) { "${it.addonName} ${it.streams.size}" }
+                        )
+                    } catch (e: Exception) {
+                        // Like addon jobs: a dead native source must not cancel the sibling searches.
+                        if (e is CancellationException) throw e
+                        Log.e(TAG, "Native VOD search failed: ${e.javaClass.simpleName}")
+                    } finally {
+                        if (completedJobs.incrementAndGet() >= totalJobs) {
+                            resultChannel.close()
                         }
                     }
                 }

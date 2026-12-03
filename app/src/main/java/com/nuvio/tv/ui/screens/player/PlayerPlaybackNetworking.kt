@@ -208,7 +208,12 @@ internal object PlayerPlaybackNetworking {
                 setUserAgent(PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
             }
         }
-        return LoggingDataSourceFactory(httpFactory, "HTTP")
+        // PPCinees/DramaGo: el CDN de esa fuente exige un `wsSecret` por pathname y entrega el
+        // playlist con segmentos relativos sin firmar, así que la firma se aplica por request.
+        // PpcineesCdn.signedUrl deja intacta cualquier otra URL (addons, servidores, archivos).
+        return com.nuvio.tv.ext.livetv.player.PpcineesCdnDataSourceFactory(
+            LoggingDataSourceFactory(httpFactory, "HTTP"),
+        )
     }
 
     @UnstableApi

@@ -69,9 +69,13 @@ object PpcineesVodModule {
     ): PpcineesVodSource = PpcineesVodSource(lookup = lookup, client = client)
 
     /**
-     * La lista que consume el pipeline de streams. DramaGo entra como UNA entrada más, junto a
+     * La lista que consume el pipeline de streams: DramaGo entra como UNA entrada más, junto a
      * cualquier otra fuente nativa que el build traiga; el contrato de "fuente ausente, nunca
      * crash" lo lleva [NativeVodSources].
+     *
+     * OJO: este es el ÚNICO provider de la lista en esta rama (no hay otro que una fuentes
+     * nativas); si algún día se suma otra, se la agrega ACÁ y no con un segundo `@Provides`
+     * del mismo tipo (Hilt falla por binding duplicado y pierde la lista ajena).
      */
     @Provides
     @Singleton

@@ -92,6 +92,39 @@ class PpcineesVodClientTest {
     }
 
     @Test
+    fun `searchAll answers every candidate so the caller can pick a season`() = runTest {
+        // A series is one entry per season, so the caller needs the whole answer, not one pick.
+        val transport = FakeTransport(
+            mapOf(
+                "/api/public/init" to INIT_JSON,
+                "/api/search/result" to PpcineesFixtures.TULSA_KING_SEARCH_BODY,
+            ),
+        )
+
+        val items = client(transport).searchAll("Tulsa King")
+
+        assertEquals(
+            listOf("900000001", "900000002", PpcineesFixtures.TULSA_KING_SEASON_ID),
+            items.map { it.id },
+        )
+        assertEquals("kw=Tulsa+King&pn=1", transport.calls.single { it.url.endsWith("/api/search/result") }.body)
+    }
+
+    @Test
+    fun `search answers null when every candidate is a near-match`() = runTest {
+        // `kw=Obsesión` for the 2026 film: the portal only answers other titles (including one of
+        // the SAME year), and picking any of them is the bug.
+        val transport = FakeTransport(
+            mapOf(
+                "/api/public/init" to INIT_JSON,
+                "/api/search/result" to PpcineesFixtures.OBSESION_SEARCH_BODY,
+            ),
+        )
+
+        assertNull(client(transport).search("Obsesión", 2026))
+    }
+
+    @Test
     fun `a search with no reasonable match resolves to nothing`() = runTest {
         val transport = FakeTransport(
             mapOf(

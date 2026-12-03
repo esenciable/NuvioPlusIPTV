@@ -19,6 +19,11 @@ internal data class PpcineesVodItem(
  * Una entrada reproducible de un `info_new`. [isP2p] es una pista: la URL del CDN reproduce de
  * las dos formas.
  *
+ * [title] y [collection] son cómo el portal numera una entrada de `vod_collection`: para un
+ * episodio de serie, `title` es su número en texto (`"7"`) y `collection` es el mismo número como
+ * entero. Para una película la colección tiene una sola entrada y el número no significa nada, así
+ * que elegir el episodio es trabajo de la capa de mapeo y nunca del parser.
+ *
  * Se llama `Entry` y no `Source` porque `PpcineesVodSource` es la fuente nativa que el pipeline de
  * streams inyecta ([com.nuvio.tv.ext.livetv.domain.NativeVodSource]); dos "Source" en el mismo
  * paquete se leerían como el mismo concepto.
@@ -26,6 +31,8 @@ internal data class PpcineesVodItem(
 internal data class PpcineesVodEntry(
     val url: String,
     val isP2p: Boolean,
+    val title: String = "",
+    val collection: Int? = null,
 )
 
 /** La respuesta de `info_new` para un `vod_id`. */
@@ -40,7 +47,8 @@ internal data class PpcineesVodInfo(
  * `search/result` contesta `result[]` (`id`, `vod_name`, `vod_year`, `vod_pic`) y `vod/info_new`
  * contesta un objeto `result` cuyas entradas reproducibles viven bajo `vod_collection[]`
  * (`vod_url`, `is_p2p`). El portal es indulgente de formas que importan: una clave puede faltar, un
- * int puede llegar como string y `is_p2p` es un int donde 1 significa p2p. Todo acá lo tolera y
+ * int puede llegar como string, `is_p2p` es un int donde 1 significa p2p y el número de episodio
+ * viaja como texto en `title` y como entero en `collection`. Todo acá lo tolera y
  * devuelve "nada" en vez de lanzar, así que una respuesta malformada nunca rompe una búsqueda.
  *
  * El orden se preserva: elegir el ítem correcto por nombre y año es trabajo de la capa de mapeo,
@@ -77,7 +85,14 @@ internal object PpcineesParser {
     private fun entryOf(entry: JsonObject): PpcineesVodEntry? {
         val url = entry.text("vod_url")
         if (url.isBlank()) return null
-        return PpcineesVodEntry(url = url, isP2p = entry.int("is_p2p") == 1)
+        return PpcineesVodEntry(
+            url = url,
+            isP2p = entry.int("is_p2p") == 1,
+            // The episode number travels as text in `title` and as an int in `collection`; the
+            // selection reads `title` first and only falls back to `collection`.
+            title = entry.text("title"),
+            collection = entry.int("collection"),
+        )
     }
 
     private fun itemOf(entry: JsonObject): PpcineesVodItem =

@@ -1,14 +1,19 @@
 package com.nuvio.tv.ext.livetv.ppcinees
 
 /**
- * Real, byte-exact bodies of two API answers, captured from the live service (2026-12-02)
- * and pasted here unmodified.
+ * Bodies of API answers, captured from the live service and pasted here unmodified.
  *
- * They are the only trustworthy fixture for the envelope: a body this client re-encrypts itself
- * proves nothing about the server's AES-128-CBC/PKCS5 encoding or its base64 padding. Each one
- * is base64 over AES-128-CBC(key `0123456789123456`, iv `2015030120123456`) of the JSON text.
+ * [SEARCH_RESULT_BODY] and [INFO_NEW_BODY] (2026-12-02) are the only trustworthy fixture for the
+ * envelope: a body this client re-encrypts itself proves nothing about the server's
+ * AES-128-CBC/PKCS5 encoding or its base64 padding. Each one is base64 over
+ * AES-128-CBC(key `0123456789123456`, iv `2015030120123456`) of the JSON text.
  *
- * Neither body carries a token or a credential: they are `result` payloads of a search and of an
+ * The 2026-12-03 captures ([OBSESSION_SEARCH_BODY], [OBSESION_SEARCH_BODY],
+ * [TULSA_KING_SEARCH_BODY], [TULSA_KING_S4_INFO_BODY]) are kept as the DECRYPTED JSON: they fix
+ * which candidate the selection rules must (and must not) pick, which is orthogonal to the
+ * envelope the older two already cover.
+ *
+ * No body carries a token or a credential: they are `result` payloads of a search and of an
  * `info_new`, which hold catalogue data only.
  */
 internal object PpcineesFixtures {
@@ -60,6 +65,91 @@ internal object PpcineesFixtures {
 
     /** Decrypted `info_new` answer for `vod_id=843444357`: one collection entry. */
     const val INFO_NEW_URL = "http://79d0c.j5t2n.com/vod/1/2024/03/06/67287d7daf3d/index5.m3u8"
+
+    // ---------------------------------------------------------------------------------------
+    // Bug 1 (Obsesión): `search/result` for the two titles of `tt37287335`, captured from the
+    // live portal on 2026-12-03. The localized keyword answers ONLY near-matches — the first one
+    // is a series entry of the SAME year — while the original keyword answers the film. These two
+    // lists are the whole bug, so they are the fixture. The localized capture continued with more
+    // near-matches; the three below are the ones that decide the case.
+    //
+    // The film's own `info_new` was not captured: the source tests answer with the movie body that
+    // IS captured ([INFO_NEW_BODY]) and assert WHICH `vod_id` is asked for, because the id is the
+    // decision these rules own.
+    // ---------------------------------------------------------------------------------------
+
+    /** The film: first (and correct) item of `kw=Obsession` (`tt37287335`, Obsesión 2026). */
+    const val OBSESSION_ID = "1546596398"
+    const val OBSESSION_ORIGINAL_NAME = "Obsession"
+    const val OBSESSION_YEAR = "2026"
+
+    /** `POST /api/search/result` with `kw=Obsession&pn=1`. */
+    const val OBSESSION_SEARCH_BODY =
+        """{"code":10000,"message":"\u00e9xito","result":[""" +
+            """{"id":1546596398,"vod_name":"Obsession","vod_pic":"","type_pid":1,"vod_year":"2026"}""" +
+            "]}"
+
+    /**
+     * `POST /api/search/result` with `kw=Obsesión&pn=1`: three real near-matches, none of them the
+     * 2026 film. `336464287` is a series entry that even carries the requested year — a candidate
+     * a year+coverage score happily picks — and `817643841` is a homonym of another year.
+     */
+    const val OBSESION_SEARCH_BODY =
+        """{"code":10000,"message":"\u00e9xito","result":[""" +
+            """{"id":336464287,"vod_name":"Prohibida Obsesi\u00f3n - Temporada 1","vod_pic":"","type_pid":1,"vod_year":"2026"},""" +
+            """{"id":817643841,"vod_name":"Obsesi\u00f3n - Temporada 1","vod_pic":"","type_pid":1,"vod_year":"2023"},""" +
+            """{"id":1379146487,"vod_name":"Whiplash. M\u00fasica y obsesi\u00f3n","vod_pic":"","type_pid":1,"vod_year":"2014"}""" +
+            "]}"
+
+    // ---------------------------------------------------------------------------------------
+    // Bug 2 (series): `search/result` for `kw=Tulsa King` (one entry per season) and `info_new`
+    // for the season 4 entry, captured from the live portal on 2026-12-03.
+    //
+    // Only the SEASON 4 entry (`1252273993`) and its first episode are verbatim captures. The
+    // season 1/2 entries are shape-only decoys (ids in the 9000000xx range are invented, and the
+    // portal answer is not reproduced whole): they exist to prove the season number in the name is
+    // what selects, never the portal's order. Episodes 2-9 of the season are the same shape as the
+    // captured episode 1, with a synthetic path per episode so a test can tell them apart.
+    // ---------------------------------------------------------------------------------------
+
+    /** The `vod_id` of `Tulsa King - Temporada 4`. */
+    const val TULSA_KING_SEASON_ID = "1252273993"
+
+    /** First episode of that season, verbatim from the capture. */
+    const val TULSA_KING_EPISODE_1_URL = "http://79d12.j5t2n.com/vod/1/2023/10/05/89c233a134e8/index5.m3u8"
+
+    /** Episode 1 is the captured path; the others are synthetic, one distinct path each. */
+    fun tulsaKingEpisodeUrl(episode: Int): String =
+        if (episode == 1) {
+            TULSA_KING_EPISODE_1_URL
+        } else {
+            "http://79d12.j5t2n.com/vod/1/2023/10/05/89c233a134e8/ep$episode/index5.m3u8"
+        }
+
+    /** `POST /api/search/result` with `kw=Tulsa King&pn=1`. */
+    const val TULSA_KING_SEARCH_BODY =
+        """{"code":10000,"message":"\u00e9xito","result":[""" +
+            """{"id":900000001,"vod_name":"Tulsa King - Temporada 1","vod_pic":"","type_pid":2},""" +
+            """{"id":900000002,"vod_name":"Tulsa King - Temporada 2","vod_pic":"","type_pid":2},""" +
+            """{"id":1252273993,"vod_name":"Tulsa King - Temporada 4","vod_pic":"","type_pid":2}""" +
+            "]}"
+
+    /** Every episode of the captured season 4: 9 entries, `title` = the episode number as text. */
+    val TULSA_KING_S4_INFO_BODY: String = buildString {
+        append("""{"code":10000,"message":"\u00e9xito","result":{"vod_name":"Tulsa King - Temporada 4",""")
+        append(""""vod_collection":[""")
+        append(
+            """{"id":956338,"title":"1","source_id":1000,"vod_id":"535644806","collection":1,""" +
+                """"vod_url":"$TULSA_KING_EPISODE_1_URL","duration":"00:38:50","is_p2p":1}""",
+        )
+        for (episode in 2..9) {
+            append(
+                """,{"id":${956338 + episode - 1},"title":"$episode","source_id":1000,"collection":$episode,""" +
+                    """"vod_url":"${tulsaKingEpisodeUrl(episode)}","is_p2p":1}""",
+            )
+        }
+        append("]}}")
+    }
 
     /** `POST /api/vod/info_new` for `vod_id=843444357` (Camino hacia el terror, 2003). */
     const val INFO_NEW_BODY =

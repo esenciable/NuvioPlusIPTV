@@ -48,6 +48,17 @@ class PpcineesParserTest {
     }
 
     @Test
+    fun `an entry of a season keeps its episode number`() {
+        // A season's `vod_collection` numbers its episodes: `title` as text and `collection` as int.
+        val episodes = PpcineesParser.parseInfo(PpcineesFixtures.TULSA_KING_S4_INFO_BODY)?.sources.orEmpty()
+
+        assertEquals(9, episodes.size)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9"), episodes.map { it.title })
+        assertEquals((1..9).toList(), episodes.map { it.collection })
+        assertEquals(PpcineesFixtures.TULSA_KING_EPISODE_1_URL, episodes.first().url)
+    }
+
+    @Test
     fun `an entry without a url parses to null`() {
         // `vod_url` empty or absent is a real shape (an entry the portal lists but does not
         // serve). Handing back a source with an empty url would make the player fail later with

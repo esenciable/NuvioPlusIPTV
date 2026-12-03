@@ -75,20 +75,35 @@ internal class PpcineesVodClient(
 
     /**
      * `POST /api/search/result` con **sólo** `kw` y `pn=1` — un `type_pid` acá hace que el portal
-     * conteste cero ítems (S2) — y el ítem que eligen las reglas de año/cobertura de
+     * conteste cero ítems (S2) — y el ítem que eligen las reglas exactas de título/año de
      * [ppcineesSelectItem].
      *
-     * `null` cuando la búsqueda falla, cuando la respuesta viene vacía y cuando nada está lo
-     * bastante cerca.
+     * `null` cuando la búsqueda falla, cuando la respuesta viene vacía y cuando nada es ese título.
      */
     suspend fun search(title: String, year: Int? = null): PpcineesVodItem? {
         val keyword = title.trim()
         if (keyword.isEmpty()) return null
-        if (!ensureInitialized()) return null
-        val json = request(SEARCH_PATH, "kw=${formEncode(keyword)}&pn=1") ?: return null
-        val item = ppcineesSelectItem(PpcineesParser.parseSearch(json), listOf(keyword), year)
+        val item = ppcineesSelectItem(searchAll(keyword), listOf(keyword), year)
         PpcineesLog.debug("api: search \"$keyword\" ($year) -> ${item?.id ?: "sin candidato"}")
         return item
+    }
+
+    /**
+     * TODOS los candidatos que `search/result` contesta para [title], en el orden del portal.
+     *
+     * Una serie se publica como una entrada por temporada (`"<Serie> - Temporada N"`), así que el
+     * llamador necesita la lista completa para quedarse con la temporada pedida
+     * ([ppcineesSelectSeasonItem]); la película usa [search], que elige de esta misma lista.
+     *
+     * Vacía cuando la búsqueda falla: un portal caído y un título que no existe son el mismo
+     * "no hay nada que reproducir" para el llamador.
+     */
+    suspend fun searchAll(title: String): List<PpcineesVodItem> {
+        val keyword = title.trim()
+        if (keyword.isEmpty()) return emptyList()
+        if (!ensureInitialized()) return emptyList()
+        val json = request(SEARCH_PATH, "kw=${formEncode(keyword)}&pn=1") ?: return emptyList()
+        return PpcineesParser.parseSearch(json)
     }
 
     /**

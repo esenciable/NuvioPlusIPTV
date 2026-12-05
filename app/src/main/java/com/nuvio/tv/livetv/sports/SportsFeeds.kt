@@ -30,12 +30,15 @@ internal class SportsFeeds {
         .addInterceptor(com.nuvio.tv.livetv.data.ForkService.dataInterceptor)
         .build()
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url)
+    private fun get(url: String): String = get(url, emptyMap())
+
+    /** The same fetch with request headers, for a source that wants a key of its own. */
+    private fun get(url: String, headers: Map<String, String>): String {
+        val builder = Request.Builder().url(url)
             .header("Accept", "application/json")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36")
-            .build()
-        http.newCall(req).execute().use { r ->
+        headers.forEach { (name, value) -> builder.header(name, value) }
+        http.newCall(builder.build()).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
             return r.body?.string() ?: throw java.io.IOException("empty answer")
         }
@@ -43,19 +46,31 @@ internal class SportsFeeds {
 
     // ------------------------------------------------------------------ ESPN
 
+    /**
+     * Leagues ESPN doesn't carry (see [BasketballFeeds]): their own source, rewritten into the shape
+     * of an ESPN scoreboard so [parseScoreboard] reads it like any other.
+     */
+    private val otherFeeds = BasketballFeeds(
+        get = { url -> get(url) },
+        getWithHeaders = { url, headers -> get(url, headers) }
+    )
+
     /** Raw scoreboard for [league] over the days [fromDay]..[toDay] ("yyyyMMdd", US Eastern days). */
     fun scoreboardRaw(league: League, fromDay: String, toDay: String): String =
-        if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboard(league.espnPath!!, fromDay, toDay) { get(it) }
+        if (league.provider != SportProvider.ESPN) otherFeeds.scoreboard(league)
+        else if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboard(league.espnPath!!, fromDay, toDay) { get(it) }
         else get("$ESPN${league.espnPath}/scoreboard?dates=$fromDay-$toDay&limit=1000${league.espnQuery}")
 
     /** One day only (for leagues whose feed won't take a range of days). */
     fun scoreboardDayRaw(league: League, day: String): String =
-        if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboard(league.espnPath!!, day, day) { get(it) }
+        if (league.provider != SportProvider.ESPN) otherFeeds.scoreboard(league)
+        else if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboard(league.espnPath!!, day, day) { get(it) }
         else get("$ESPN${league.espnPath}/scoreboard?dates=$day&limit=1000${league.espnQuery}")
 
     /** The feed's own pick of days (no date asked for): the last resort. */
     fun scoreboardDefaultRaw(league: League): String =
-        if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboardNow(league.espnPath!!) { get(it) }
+        if (league.provider != SportProvider.ESPN) otherFeeds.scoreboard(league)
+        else if (OtherFeeds.handles(league.espnPath)) OtherFeeds.scoreboardNow(league.espnPath!!) { get(it) }
         else get("$ESPN${league.espnPath}/scoreboard?limit=1000${league.espnQuery}")
 
     fun teamsRaw(league: League): String =
@@ -1222,6 +1237,8 @@ internal class SportsFeeds {
                 Sport.BASKETBALL -> when (league.id) {
                     "basketball/nba" -> countdown(4, 720.0)
                     "basketball/mens-college-basketball" -> countdown(2, 1200.0)
+                    // Liga Endesa and the EuroLeague: four quarters of ten minutes, like the rest.
+                    "acb", "euroleague" -> countdown(4, 600.0)
                     else -> countdown(4, 600.0)
                 }
                 Sport.HOCKEY -> countdown(3, 1200.0)

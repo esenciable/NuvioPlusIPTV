@@ -235,6 +235,11 @@ class LiveTvViewModel @Inject constructor(
         listings to EventGuidePrograms.merge(listings, inferred, assigned)
     }
 
+    /**
+     * Live TV has something to show: a playlist, or a configured native source (Magis) whose
+     * channels come from the portal instead of a file. Without the second half the guide would
+     * show its "add a playlist" screen over a list that already has channels in it.
+     */
     private val hasSources: StateFlow<Boolean> = prefs.playlists
         .map { it.isNotEmpty() || repository.hasNativeSources }
         .stateIn(viewModelScope, SharingStarted.Eagerly, repository.hasNativeSources)
@@ -1694,6 +1699,13 @@ class LiveTvViewModel @Inject constructor(
         recorder.activeFor(channel.key)?.let { running ->
             recorder.stop(running.id)
             onResult("Recording stopped. It's in Recordings.")
+            return
+        }
+        // A native source's link is signed for the seconds around playback and carries headers the
+        // recorder would have to re-mint for hours. Saying so beats a recording that 403s in
+        // silence and leaves an empty file in Recordings.
+        if (repository.nativeResolverFor(channel)?.owns(channel) == true) {
+            onResult("${channel.name}'s provider signs its link per viewing, so this channel can't be recorded.")
             return
         }
         startRecording(channel, showEndStopMs(channel) ?: (System.currentTimeMillis() + 60 * 60_000L), onResult)

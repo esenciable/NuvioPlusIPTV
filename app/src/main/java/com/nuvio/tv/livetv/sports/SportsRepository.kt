@@ -108,6 +108,19 @@ class SportsRepository @Inject constructor(
         }
     }
 
+    /** Esencial Sport's events: the fixtures whose stream we serve ourselves. Empty until loaded. */
+    private val addonFeed = SportsAddonFeed(dir)
+
+    @Volatile
+    private var addonCandidates: List<AddonEvent> = emptyList()
+
+    /** When we last asked the addon for one match's feeds. Keeps a re-open off the network. */
+    private val askedAt = HashMap<String, Long>()
+
+    /** The feeds each match answered with, and when: kept across polls by `mergeLearned`. */
+    private val learnedSources = HashMap<String, List<AddonSource>>()
+    private val learnedAt = HashMap<String, Long>()
+
     val settings: StateFlow<SportsSettings> = prefs.sportsSettingsJson
         .map { SportsSettings.fromJson(it) }
         .stateIn(scope, SharingStarted.Eagerly, SportsSettings())
@@ -376,7 +389,7 @@ class SportsRepository @Inject constructor(
             }
         fun coveredByEspn(ev: SportsEvent): Boolean {
             val league = SportsCatalog.league(ev.leagueId) ?: return false
-            if (league.espnPath != null) return false
+            if (league.hasFeed) return false
             val same = espnBySport[league.sport] ?: return false
             // Only games within 3 hours (the list is in start order).
             var i = same.binarySearchBy(ev.startMs - 3 * HOUR) { it.first }.let { if (it < 0) -it - 1 else it }
@@ -1107,6 +1120,10 @@ class SportsRepository @Inject constructor(
                 com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
                 awaitVideoIdleIfSmall()
                 sportsCatching { updateSchedules(System.currentTimeMillis(), force) }.onFailure { Log.w(TAG, "Team schedules update failed", it) }
+                // Esencial Sport's events: the fixtures whose stream the addon serves itself.
+                com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
+                awaitVideoIdleIfSmall()
+                runCatching { refreshAddonFeed(force) }.onFailure { Log.w(TAG, "Addon feed update failed", it) }
                 if (System.currentTimeMillis() - lastTv > 4 * HOUR) {
                     com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
                     lastTv = System.currentTimeMillis()
@@ -1135,6 +1152,90 @@ class SportsRepository @Inject constructor(
         }
     }
 
+    /**
+     * Loads the addon's event feed beside the other sources. An empty answer keeps what we already
+     * had: a feed that is down or not deployed yet must not take away links the page was using, and
+     * `SportsAddonChannels.decorate` with an empty list changes nothing anyway.
+     */
+    private fun refreshAddonFeed(force: Boolean) {
+        val base = addonBaseUrl
+        if (base.isBlank()) return
+        addonFeed.events(base, force).let { fresh ->
+            if (fresh.isNotEmpty()) {
+                // The poll's answer has no sources for live matches: replacing the list with it wiped
+                // the feeds the viewer had just asked for, and the five-minute ask gate then kept
+                // the next open from asking again. Merge keeps them, bounded by LEARNED_TTL_MS.
+                addonCandidates = SportsAddonChannels.mergeLearned(
+                    fresh, learnedSources, learnedAt, System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
+    /**
+     * The feeds of one match, asked when the viewer opens it.
+     *
+     * `/events.json` names the sources only for the live matches it managed to resolve on its own,
+     * and it resolves a bounded slice per poll: the fixture on screen is almost never among them,
+     * and arrives with one link when the upstream carries ten different feeds for it (a different
+     * commentary language each). Asking for the match somebody opened is the only shape that costs
+     * what it is worth — one request for one fixture, instead of a fan-out over every live match
+     * that trips a rate limit every viewer shares. A bounded slice in the poll cannot do it either:
+     * the feed sorts live matches by the earliest kick-off, so the game that just started, which is
+     * the one on the screen, is the last to be asked.
+     *
+     * An answer we cannot get leaves the match exactly as it was: the tab still has its one stable
+     * link, which is the difference between a shorter list and a game that will not open.
+     */
+    /**
+     * What asking the addon for one match's feeds achieved.
+     *
+     * The screen needs the difference: `CouldNotAsk` is a moment on the server's side, so trying
+     * again while the viewer is still looking is worth it; `Answered` is a fact about the fixture,
+     * and asking twice for the same fact is traffic somebody else pays for.
+     *
+     * [CouldNotAsk.retryAfterMs] is the server's own hint — while the upstream has it cooling, it
+     * tells us how long to wait. Coming back at six seconds inside a ninety-second window burns a
+     * retry for nothing and is exactly how a viewer ends up staring at the single link.
+     */
+    sealed interface SourcesOutcome {
+        /** Nothing to ask about: no feed base, no fixture, or an answer we already have. */
+        data object Nothing : SourcesOutcome
+
+        /** The addon answered about this fixture (feeds, or none). Never re-asked. */
+        data object Answered : SourcesOutcome
+
+        /** The addon could not ask. Worth retrying while the viewer is still here. */
+        data class CouldNotAsk(val retryAfterMs: Long = 0) : SourcesOutcome
+    }
+
+    suspend fun loadSources(eventId: String): SourcesOutcome {
+        val base = addonBaseUrl
+        if (base.isBlank()) return SourcesOutcome.Nothing
+        val ev = events.value.firstOrNull { it.id == eventId } ?: return SourcesOutcome.Nothing
+        val addon = SportsAddonMatcher.find(ev, SportsCatalog.league(ev.leagueId), addonCandidates)
+            ?: return SourcesOutcome.Nothing
+        val now = System.currentTimeMillis()
+        // The feed named them, or we asked a moment ago and it had nothing: do not go back out.
+        if (addon.sources.isNotEmpty() || now - (askedAt[addon.id] ?: 0L) < SOURCE_ASK_MS) return SourcesOutcome.Nothing
+        val answer = withContext(Dispatchers.IO) { runCatching { addonFeed.sources(base, addon.id) }.getOrNull() }
+            ?: return SourcesOutcome.CouldNotAsk()
+        // `null` is the addon saying it could not ask — its rate limit, a cold route. Stamping that
+        // as an answer about this fixture is what left a viewer with one row for five minutes on a
+        // match the upstream carries eight feeds for, so the next open asks again.
+        val got = answer.sources ?: return SourcesOutcome.CouldNotAsk(answer.retryAfterMs)
+        askedAt[addon.id] = now
+        if (got.isEmpty()) return SourcesOutcome.Answered
+        addonCandidates = addonCandidates.map { if (it.id == addon.id) it.copy(sources = got) else it }
+        learnedSources[addon.id] = got
+        learnedAt[addon.id] = now
+        // `decorate` reads the candidate list and rebuilds the whole match map, so the rows for this
+        // fixture are replaced rather than appended: the single link the viewer saw a moment ago
+        // does not stay behind as an eleventh row.
+        runMatch()
+        return SourcesOutcome.Answered
+    }
+
     private suspend fun updateOnce(now: Long) {
         val s = settings.value
         val f = follows.value
@@ -1152,11 +1253,14 @@ class SportsRepository @Inject constructor(
         // every one outside your region, which used never to be fetched at all — is kept warm
         // through the shared cache in nuvio-data instead, so "every league, not just your
         // region's" costs nothing extra against ESPN itself (see fetchViaSharedCache below).
-        fun fastLeague(l: League) = isMine(l, f) || l.id in playingLeagues || SportsCatalog.shown(l, s)
+        // The two competitions with their own source (Liga Endesa, EuroLeague) are always asked
+        // directly: the shared cache is ESPN's, so it has nothing for them.
+        fun ownSource(l: League) = l.provider != SportProvider.ESPN
+        fun fastLeague(l: League) = ownSource(l) || isMine(l, f) || l.id in playingLeagues || SportsCatalog.shown(l, s)
         // Low-memory TVs while a channel or video plays (and Sports isn't open): only the leagues
         // that are needed now (yours, the one on screen, score alerts). The rest wait until it stops.
         val videoHold = smallMemory && !viewing && videoBusy()
-        val due = allEspnLeagues().filter { l ->
+        val due = SportsCatalog.leagues.filter { it.hasFeed }.filter { l ->
             if (com.nuvio.tv.livetv.data.BackgroundWork.onDemandPlaying.value && l.id !in required) return@filter false
             if (videoHold && l.id !in required && l.id !in playingLeagues && !isMine(l, f)) return@filter false
             val d = data[l.id]
@@ -1839,6 +1943,9 @@ class SportsRepository @Inject constructor(
      * feed won't take that, one request per day; failing that, whatever day the feed picks.
      */
     private fun fetchScoreboard(l: League, @Suppress("UNUSED_PARAMETER") from: String, @Suppress("UNUSED_PARAMETER") to: String, days: List<String>): List<String> {
+        // A league with its own source answers with the whole round in one go; ESPN doesn't, so it
+        // has to be asked a day at a time.
+        if (l.provider != SportProvider.ESPN) return listOf(feeds.scoreboardDefaultRaw(l))
         // ESPN turns down a range of days ("20261019-20261021": HTTP 400, in every league), so
         // a day at a time (the ESPN check in nuvio-data showed it).
         var firstError: Throwable? = null
@@ -2015,10 +2122,15 @@ class SportsRepository @Inject constructor(
      */
     private fun readSavedAhead(f: SportsFollows): Map<String, LeagueData> {
         val now = System.currentTimeMillis()
+        // Your leagues' weeks ahead and seasons as last saved, so their My Sports rows (UFC, F1,
+        // golf: nothing this week) show as soon as the page opens instead of after every league's
+        // week has been fetched. Kept at their saved time, so they're fetched again when due.
         val out = HashMap<String, LeagueData>()
         for (id in (f.pins + f.leagues).toSet()) {
             val l = SportsCatalog.league(id) ?: continue
-            if (l.espnPath == null) continue
+            // A league with a source of its own has a feed too: nothing is read for it unless it
+            // saved something, but the folder must not be skipped just for lacking an ESPN path.
+            if (!l.hasFeed) continue
             for (key in listOf(id, SEASON_KEY + id)) {
                 val file = aheadFile(key)
                 if (!file.exists()) continue
@@ -2095,7 +2207,7 @@ class SportsRepository @Inject constructor(
         val now = System.currentTimeMillis()
         val m = HashMap<String, LeagueData>()
         for (l in SportsCatalog.leagues) {
-            if (l.espnPath == null || l.id !in ids) continue
+            if (!l.hasFeed || l.id !in ids) continue
             readSavedLeague(l, now)?.let { m[l.id] = it }
         }
         return m
@@ -2122,7 +2234,7 @@ class SportsRepository @Inject constructor(
         loadCompactSeen()
         val m = HashMap<String, LeagueData>()
         for (l in SportsCatalog.leagues) {
-            if (l.espnPath == null || l.id in skip) continue
+            if (!l.hasFeed || l.id in skip) continue
             readSavedLeague(l, now)?.let { m[l.id] = it }
         }
         // TheSportsDB's list first: which of the app's leagues it fills.
@@ -2689,9 +2801,14 @@ class SportsRepository @Inject constructor(
             synchronized(gameSearches) {
                 val updatedDuringRound = gameSearches.filter { (id, version) -> requested[id] != version }.keys
                 val found = keepPicksMadeMeanwhile(result.matches, saved)
+                // Esencial Sport's events ride along: each fixture without a channel of its own gets
+                // the addon's, so a match the playlist doesn't carry still has something to play.
+                val decorated = SportsAddonChannels.decorate(
+                    addonBaseUrl, found, events.value, addonCandidates, s.blocked
+                )
                 _matches.update { previous ->
-                    if (updatedDuringRound.isEmpty()) found
-                    else (found - updatedDuringRound) + previous.filterKeys { it in updatedDuringRound }
+                    if (updatedDuringRound.isEmpty()) decorated
+                    else (decorated - updatedDuringRound) + previous.filterKeys { it in updatedDuringRound }
                 }
                 // Once the schedule drops a game, normal rounds can forget its manual request.
                 if (requested.isNotEmpty()) {
@@ -3405,6 +3522,19 @@ class SportsRepository @Inject constructor(
         private const val VIDEO_FRESH_MS = 30 * 60_000L
         /** None found yet: asked again after five minutes. */
         private const val VIDEO_EMPTY_FRESH_MS = 5 * 60_000L
+
+        /** How long an answer about one match is believed before the tab asks the addon again. */
+        private const val SOURCE_ASK_MS = 5 * 60_000L
+
+        /**
+         * Where Esencial Sport's events come from. Blank disables the whole path, so a build
+         * without the addon behaves exactly as before this existed.
+         *
+         * The sports addon's own public host, with no path: `GET {base}/events.json` answers for
+         * everyone. A path would be an installation token, and baking one into the app would hand
+         * every device that installation's configured sports.
+         */
+        const val addonBaseUrl = "https://esencialsport.attendanceos.app"
         /** Racing series with a drivers' table on ESPN. */
         private val RACING_TABLES = setOf("racing/f1", "racing/nascar-premier", "racing/nascar-secondary", "racing/nascar-truck", "racing/irl")
         /** Club competitions with a table of their own (the league phase), shown with your team's league. */

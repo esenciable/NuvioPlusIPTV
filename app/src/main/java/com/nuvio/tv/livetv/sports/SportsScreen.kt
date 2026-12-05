@@ -204,6 +204,19 @@ object SportsLaunch {
 }
 
 internal const val CHIP_MINE = "mine"
+
+/**
+ * How long to wait before asking the addon once more for an open match's feeds, after it said it
+ * could not ask. Long enough for a cold route to answer the first viewer who came looking, short
+ * enough that the viewer still on the screen is the one who gets the rows.
+ */
+private const val SOURCE_RETRY_MS = 6_000L
+
+/** How many times one opened fixture asks again while the addon cannot answer. */
+private const val SOURCE_RETRIES = 3
+
+/** The longest a viewer waits for the next ask, whatever window the server names. */
+private const val SOURCE_RETRY_MAX_MS = 45_000L
 internal const val CHIP_LIVE = "live"
 internal const val CHIP_ALL = "all"
 /** A league from the top bar: "lg:" + its id. */
@@ -1751,6 +1764,30 @@ private fun GamePage(
     onStripFocused: () -> Unit = {},
     onOpenFromStrip: (SportsEvent) -> Unit = {}
 ) {
+    // Somebody opened this fixture, so its feeds are worth asking for. The event feed carries one
+    // link for most live matches; the list of them — a different commentary language each — is
+    // what this screen's picker is for. Runs off the main thread and never blocks the rows we have.
+    //
+    // One more try when the addon could not answer at all: that is a moment on the server's side —
+    // a cold route, its own rate limit — and the viewer is sitting here waiting for exactly these
+    // rows. Leaving without asking again is what made a match look like it had one feed until the
+    // viewer went and played it and came back. An answer, even an empty one, is not retried: that
+    // is a fact about the fixture, and re-asking is traffic every other viewer pays for.
+    LaunchedEffect(ev.id) {
+        // A window the server names is waited out, not guessed at: six seconds inside a ninety-second
+        // upstream cooldown was a retry spent for nothing, and the viewer kept seeing one row.
+        var attempt = 0
+        while (attempt < SOURCE_RETRIES) {
+            when (val outcome = viewModel.repo.loadSources(ev.id)) {
+                is SportsRepository.SourcesOutcome.CouldNotAsk -> {
+                    attempt++
+                    val wait = maxOf(SOURCE_RETRY_MS, outcome.retryAfterMs).coerceAtMost(SOURCE_RETRY_MAX_MS)
+                    delay(wait)
+                }
+                else -> return@LaunchedEffect
+            }
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val playScope = androidx.compose.runtime.rememberCoroutineScope()
     val latestEventId = androidx.compose.runtime.rememberUpdatedState(ev.id)

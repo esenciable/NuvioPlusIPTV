@@ -17,6 +17,9 @@ import com.nuvio.tv.ext.livetv.magis.MagisLiveCatalogApi
 import com.nuvio.tv.ext.livetv.magis.MagisLiveClient
 import com.nuvio.tv.ext.livetv.magis.MagisLivePlaybackApi
 import com.nuvio.tv.ext.livetv.platform.MagisPortalClient
+import com.nuvio.tv.ext.livetv.magis.MagisTitleLookup
+import com.nuvio.tv.ext.livetv.magis.MagisVodClient
+import com.nuvio.tv.ext.livetv.magis.MagisVodSource
 import com.nuvio.tv.ext.livetv.platform.MagisRemoteConfig
 import com.nuvio.tv.ext.livetv.magis.MagisRuntimeConfig
 import com.nuvio.tv.ext.livetv.magis.MagisSession
@@ -129,12 +132,35 @@ object LiveTvMagisModule {
         return MagisPortalStack(portal = portal, session = renewedSession)
     }
 
-    // NOTE (port to upstream/main): the VOD half of this module is deliberately NOT wired here.
-    // It needs `platform/TmdbTitleLookup.kt` plus the stream-pipeline seam in
-    // `StreamRepositoryImpl`/`PlaybackAvailability`, neither of which is part of this port:
-    // the copied `magis/` package keeps `MagisVodClient`/`MagisVodSource` compiling (they only
-    // depend on the portable `MagisTitleLookup` port), but no provider instantiates them, so a
-    // build carries the live source only.
+    /**
+     * The Magis VOD source as ONE entry of the native VOD list the stream pipeline injects, built
+     * on the shared portal stack above (one rate limiter, one session store) plus the fork's own
+     * TMDB stack for the title lookup.
+     *
+     * An unusable Magis config yields the source's INERT state (`client = null`):
+     * [com.nuvio.tv.ext.livetv.data.NativeVodSources.configuredSources] drops it there and the
+     * pipeline runs without it, exactly like a build without the feature — never a crash.
+     *
+     * The LIST itself is provided by [PpcineesVodModule], the one place that assembles the native
+     * VOD sources: a second `@Provides` of the list would be a duplicate binding and would drop
+     * the other line's source.
+     */
+    @Provides
+    @Singleton
+    internal fun provideMagisVodSource(
+        provider: MagisConfigProvider,
+        stack: MagisPortalStack?,
+        lookup: MagisTitleLookup,
+    ): MagisVodSource = MagisVodSource(
+        client = stack?.let {
+            MagisVodClient(
+                portal = it.portal,
+                session = it.session,
+                configProvider = { provider.current },
+                titleLookup = lookup,
+            )
+        },
+    )
 
     // --- native LIVE source -----------------------------------------------------
 

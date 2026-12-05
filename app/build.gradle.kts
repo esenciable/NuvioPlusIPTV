@@ -159,10 +159,15 @@ android {
         buildConfigField("String", "TRAKT_CLIENT_SECRET", "\"${localProperties.getProperty("TRAKT_CLIENT_SECRET", "")}\"")
         buildConfigField("String", "TRAKT_API_URL", "\"${localProperties.getProperty("TRAKT_API_URL", "https://api.trakt.tv/")}\"")
         buildConfigField("String", "TRAKT_REDIRECT_URI", "\"${localProperties.getProperty("TRAKT_REDIRECT_URI", "urn:ietf:wg:oauth:2.0:oob")}\"")
-        // Native Magis engine (ext/livetv/magis). These are deployment secrets, read from
-        // local.properties (gitignored) exactly like the fork: a build without them produces an
-        // INERT source (empty config ⇒ empty native list), never a broken one. The live values
-        // are also overridden at runtime by magis-config.json (see MagisRemoteConfig).
+        // The shared sports guide (the server behind the Sports tab) ships as a built-in guide
+        // source: a listing published there reaches every install's TV guide without anybody
+        // typing a URL. Empty disables the feature (see NuvioGuideSources).
+        buildConfigField("String", "SPORTS_GUIDE_URL", "\"${localProperties.getProperty("SPORTS_GUIDE_URL", "https://esencialsport.attendanceos.app/epg.xml")}\"")
+        // Native Magis engine (ext/livetv/magis): live and native VOD. These are deployment
+        // secrets, read from local.properties (gitignored) exactly like the fork: a build without
+        // them produces an INERT source (empty config ⇒ empty native list), never a broken one.
+        // The live values are also overridden at runtime by magis-config.json (see
+        // MagisRemoteConfig).
         buildConfigField("String", "MAGIS_HOSTS", "\"${localProperties.getProperty("MAGIS_HOSTS", "")}\"")
         buildConfigField("String", "MAGIS_APP_ID", "\"${localProperties.getProperty("MAGIS_APP_ID", "")}\"")
         buildConfigField("String", "MAGIS_APK_VERSION", "\"${localProperties.getProperty("MAGIS_APK_VERSION", "")}\"")
@@ -206,8 +211,9 @@ android {
         buildConfigField("String", "SPONSOR_NAMES", buildConfigString(sponsorNames))
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
-        // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"homelessbrian\"")
+        // In-app updater (GitHub Releases): OUR repo, not the project this base came from —
+        // an update offered from elsewhere would ship code without this fork's work.
+        buildConfigField("String", "GITHUB_OWNER", "\"esenciable\"")
         buildConfigField("String", "GITHUB_REPO", "\"NuvioPlusIPTV\"")
     }
 
@@ -761,11 +767,13 @@ dependencies {
     // providers aligned with the runtime we ship, including bcutil/bcpkix.
     testImplementation(enforcedPlatform("org.bouncycastle:bc-jdk18on-bom:${libs.versions.bouncycastle.get()}"))
     testImplementation(kotlin("test-junit"))
-    testImplementation("org.json:json:20240303")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("io.mockk:mockk:1.13.12")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
+    // Real org.json (not the stubbed android.jar) for the native VOD tests that parse portal
+    // JSON blobs: selection, provider responses and the session/activation flow.
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -228,7 +229,12 @@ class LiveTvRepository @Inject constructor(
     }
 
     fun refreshAll(force: Boolean = true) {
-        scope.launch { refreshInternal(forcePlaylists = force, forceEpg = force) }
+        scope.launch {
+            refreshInternal(forcePlaylists = force, forceEpg = force)
+            // "Update now" means the native catalog too: the portal paces itself, and a user who
+            // asks for an update gets the categories as they are now, not as they were at startup.
+            if (force) runCatching { nativeLive.refresh(force = true) }
+        }
     }
 
     /** After a restore from Google Drive: rebuild from the new sources, downloading what's missing. */
@@ -721,6 +727,9 @@ class LiveTvRepository @Inject constructor(
     ) {
         if (!automatic) manualQueued.value = false
         val t0Update = System.currentTimeMillis()
+        // The built-in guides are added before anything reads the list, so the shared sports
+        // guide is downloaded and matched on the same pass that discovers it.
+        runCatching { prefs.seedBuiltInGuides() }.onFailure { Log.w(TAG, "Built-in guide seed failed", it) }
         LIVE_REPORT.add(if (automatic) "Update check started" else "Update started")
         // A scheduled check works without a pill; an update you asked for (or a new playlist) shows it.
         routineRun = automatic || quiet
@@ -1236,7 +1245,7 @@ class LiveTvRepository @Inject constructor(
      */
     private suspend fun syncHidden() = withContext(Dispatchers.IO) {
         if (!guideInDb) return@withContext
-        val channels = _channels.value
+        val channels = this@LiveTvRepository.channels.value
         if (channels.isEmpty()) return@withContext
         val hidden = prefs.currentHiddenEverywhere()
         val nowHidden = channels.filter { hidden.hides(it.key, it.groupId) }.mapTo(HashSet()) { it.key }
@@ -1470,7 +1479,9 @@ class LiveTvRepository @Inject constructor(
      * [alreadyShown]: the stored guide is on screen already (see [rebuildLocked]).
      */
     private suspend fun loadGuideFromDb(settings: LiveTvSettings, targets: List<EpgTarget>, pre: GuidePreRead?, alreadyShown: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        if (_channels.value.isEmpty()) return@withContext false
+        // The merged list: a device whose channels come from a native source (no playlist at all)
+        // still has a guide to read.
+        if (channels.value.isEmpty()) return@withContext false
         runCatching { savedGuideFile.delete() } // the old single-file copy isn't used any more
         val expected = guideFingerprint(settings, targets)
         val stored = pre?.fingerprint ?: runCatching { guideDb.fingerprint() }.getOrNull()
@@ -1564,7 +1575,7 @@ class LiveTvRepository @Inject constructor(
                 LIVE_REPORT.add("Stored guide has no listings now for $missing of ${matched.size} matched channels: updating the guides")
                 scope.launch { runCatching { refreshStale() } }
             }
-            if (_programs.value.isEmpty() && _channels.value.isNotEmpty() && targets.isNotEmpty()) {
+            if (_programs.value.isEmpty() && channels.value.isNotEmpty() && targets.isNotEmpty()) {
                 storedGuideEmpty = true
                 // Also download the guides whole (not "only if changed"): a guide file that stopped
                 // refreshing kept being matched again and again, still empty. At most every 3 hours.
@@ -2080,7 +2091,10 @@ class LiveTvRepository @Inject constructor(
             sb.append(',')
         }
         sb.append('|').append(overrides.hashCode())
-        sb.append('|').append(_channels.value.size).append(':').append(_channels.value.sumOf { it.key.hashCode().toLong() })
+        // Every channel the guide is matched over (playlists and the sources the app loads itself):
+        // a portal catalog that gained or lost channels must not keep serving the stored guide.
+        val guideChannels = channels.value
+        sb.append('|').append(guideChannels.size).append(':').append(guideChannels.sumOf { it.key.hashCode().toLong() })
         tvgShiftStamp()?.let { sb.append("|tvg=").append(it) }
         guideUsersStamp()?.let { sb.append("|gu=").append(it) }
         nameMatchOff().takeIf { it.isNotEmpty() }?.let { sb.append("|nm=").append(it.sorted().joinToString(",")) }
@@ -2142,7 +2156,7 @@ class LiveTvRepository @Inject constructor(
      * matched to it). Otherwise (or for a guide stored by an older version) false: read it all.
      */
     private suspend fun dropRemovedPlaylistsFromGuide(settings: LiveTvSettings, targets: List<EpgTarget>): Boolean = withContext(Dispatchers.IO) {
-        val channels = _channels.value
+        val channels = this@LiveTvRepository.channels.value
         if (channels.isEmpty()) return@withContext false
         val stored = runCatching { guideDb.fingerprint() }.getOrNull() ?: return@withContext false
         val old = runCatching { guideDb.parts()?.let { JSONObject(it) } }.getOrNull() ?: return@withContext false
@@ -2755,7 +2769,11 @@ class LiveTvRepository @Inject constructor(
      * [forceRead]: read every guide file again anyway ("Update now", Full EPG Scan).
      */
     private suspend fun buildProgramsInner(settings: LiveTvSettings, targets: List<EpgTarget>, forceRead: Boolean = false) = withContext(BackgroundWork.cpu()) {
-        val all = _channels.value
+        // The guide is matched over every channel the Live TV tab shows: the playlist's own and the
+        // ones the app loads for itself (a native source's portal channels). A playlist channel
+        // carries a tvg-id from its file; a native channel has only its name — which is how a
+        // published sports listing reaches "NBA TV 04" without anybody editing a playlist.
+        val all = channels.value
         if (all.isEmpty()) {
             rangeMutex.withLock {
                 guideShowing.incrementAndGet()
@@ -2768,6 +2786,12 @@ class LiveTvRepository @Inject constructor(
             }
             return@withContext
         }
+        val nativeKeys = nativeLive.channels.value.mapTo(HashSet()) { it.key }
+        // Guides the product ships (the shared sports guide). A portal's thousand channel names
+        // are matched only against these: name-only matching against somebody's big XMLTV would
+        // duplicate listings for channels whose playlist already carries a tvg-id, and grow the
+        // guide database for signals nobody published anything for.
+        val builtInIds = NuvioGuideSources.builtIn().mapTo(HashSet()) { it.id }
         // Channels no profile shows (hidden, or in a hidden group, in every profile) get no
         // listings: nobody sees them, and big providers' hidden groups made the guide database
         // many times bigger than what's watched. Showing them again reads their listings back.
@@ -2776,7 +2800,8 @@ class LiveTvRepository @Inject constructor(
         val channels = all.filter { c -> (!hidden.hides(c.key, c.groupId)).also { shown -> if (!shown) skipped += c.key } }
         LIVE_REPORT.add(
             "Guide matching: ${channels.size} of ${all.size} channels shown somewhere" +
-                " (${channels.count { !it.tvgId.isNullOrBlank() }} with a tvg-id)"
+                " (${channels.count { !it.tvgId.isNullOrBlank() }} with a tvg-id," +
+                " ${channels.count { it.key in nativeKeys }} loaded by the app itself)"
         )
         // Which playlist the channels come from (so "171,518 channels" can be told apart: one huge
         // playlist, or several), and how full the app's memory is to begin with.
@@ -2795,34 +2820,54 @@ class LiveTvRepository @Inject constructor(
         val channelKeys = channels.mapTo(HashSet()) { it.key }
         val overrides = prefs.userState.first().epgOverrides.filterKeys { it in channelKeys }
 
-        val byTvgId = HashMap<String, MutableList<LiveChannel>>()
-        val byName = HashMap<String, MutableList<LiveChannel>>()
-        // No guide can use these indexes when this setup has no EPG sources.
-        // Add-on lists with guide matching switched off: their channels only get listings that
-        // were picked by hand (they have no guide ids, so name matching is all they'd get).
+        /**
+         * The channels a guide may fill, indexed by tvg-id and by name.
+         *
+         * Built per guide kind, ON DEMAND (a setup with no EPG sources builds nothing): the
+         * playlist channels alone for any guide, and every channel the Live TV tab shows for the
+         * guides the product ships (the shared sports guide) — a portal's "NBA TV 04" has no
+         * tvg-id, so its name is the only thing a published listing can attach to. Any other guide
+         * matching by name against those thousand portal names would duplicate listings their
+         * playlists already provide and grow the guide database for signals nobody published (see
+         * [NuvioGuideSources.matchable]).
+         *
+         * Add-on lists with guide matching switched off: their channels only get listings that
+         * were picked by hand (they have no guide ids, so name matching is all they'd get).
+         */
         val noNameMatch = nameMatchOff()
-        if (targets.isNotEmpty()) channels.forEach { c ->
-            if (c.key in overrides) return@forEach
-            // An add-on channel's own id: its list's own guide (when it has one) lists it under that.
-            val addonId = if (c.tvgId.isNullOrBlank()) AddonChannels.channelId(c.url) else null
-            if (addonId != null) {
-                byTvgId.getOrPut(addonId.lowercase()) { ArrayList() }.add(c)
-                // Guide matching off: only the add-on's own guide (by id), no matching by name.
+        fun indexChannels(only: List<LiveChannel>): Pair<HashMap<String, MutableList<LiveChannel>>, HashMap<String, MutableList<LiveChannel>>> {
+            val byTvgId = HashMap<String, MutableList<LiveChannel>>()
+            val byName = HashMap<String, MutableList<LiveChannel>>()
+            only.forEach { c ->
+                if (c.key in overrides) return@forEach
+                // An add-on channel's own id: its list's own guide (when it has one) lists it under that.
+                val addonId = if (c.tvgId.isNullOrBlank()) AddonChannels.channelId(c.url) else null
+                if (addonId != null) {
+                    byTvgId.getOrPut(addonId.lowercase()) { ArrayList() }.add(c)
+                    // Guide matching off: only the add-on's own guide (by id), no matching by name.
+                    if (c.sourceId in noNameMatch) return@forEach
+                    normalize(c.tvgName ?: "").takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
+                    normalize(c.name).takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
+                    return@forEach
+                }
                 if (c.sourceId in noNameMatch) return@forEach
+                c.tvgId?.lowercase()?.let { byTvgId.getOrPut(it) { ArrayList() }.add(c) }
                 normalize(c.tvgName ?: "").takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
                 normalize(c.name).takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
-                return@forEach
+                // The tvg-id read as a name ("GloboSP.br" ~ a guide channel called "Globo SP").
+                c.tvgId?.let { idName(it) }?.takeIf { it.length >= 3 }?.let { k ->
+                    val l = byName.getOrPut(k) { ArrayList() }
+                    if (c !in l) l.add(c)
+                }
             }
-            if (c.sourceId in noNameMatch) return@forEach
-            c.tvgId?.lowercase()?.let { byTvgId.getOrPut(it) { ArrayList() }.add(c) }
-            normalize(c.tvgName ?: "").takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
-            normalize(c.name).takeIf { it.isNotEmpty() }?.let { byName.getOrPut(it) { ArrayList() }.add(c) }
-            // The tvg-id read as a name ("GloboSP.br" ~ a guide channel called "Globo SP").
-            c.tvgId?.let { idName(it) }?.takeIf { it.length >= 3 }?.let { k ->
-                val l = byName.getOrPut(k) { ArrayList() }
-                if (c !in l) l.add(c)
-            }
+            return byTvgId to byName
         }
+
+        // No guide can use these indexes when this setup has no EPG sources: each is built on the
+        // first guide that needs it. The playlist one is the common case; the full one only exists
+        // when a guide the app ships itself really is in this setup and a native source added channels.
+        val playlistIndex by lazy { indexChannels(channels.filterNot { it.key in nativeKeys }) }
+        val allIndex by lazy { indexChannels(channels) }
 
         // What an earlier run left when it was interrupted (the app closed mid-update) is marked for
         // clearing up; the deleting itself happens in the background, after the guide is on screen.
@@ -2855,6 +2900,13 @@ class LiveTvRepository @Inject constructor(
             val src = target.fileId
             val stamp = targetStamp(target) + windowStamp
             val pinnedIds = overrides.values.filter { it.sourceId == target.fileId }.mapTo(HashSet()) { it.xmltvId }
+            // Built-in guides (the shared sports guide) also match the channels the app loads for
+            // itself; any other guide matches the playlist channels alone (see
+            // NuvioGuideSources.matchable), so a user's XMLTV can't fill listings for a portal
+            // channel whose playlist never asked for one.
+            val index = if (target.sourceId in builtInIds) allIndex else playlistIndex
+            val byTvgId = index.first
+            val byName = index.second
             val idHits = HashMap<String, MutableSet<LiveChannel>>()
             val nameHits = HashMap<String, MutableSet<LiveChannel>>()
             fun matchList(xmlChannels: Collection<Pair<String, List<String>>>) {
@@ -3367,7 +3419,7 @@ class LiveTvRepository @Inject constructor(
         if (autoBack.isNotEmpty()) {
             val lists = sourceListsFromDb(targets)
             if (lists.isEmpty()) return@withContext false
-            val chans = _channels.value.filter { it.key in autoBack }
+            val chans = channels.value.filter { it.key in autoBack }
             targets.forEachIndexed { order, t ->
                 val list = lists.firstOrNull { it.sourceId == t.fileId } ?: return@forEachIndexed
                 chans.forEach { c ->

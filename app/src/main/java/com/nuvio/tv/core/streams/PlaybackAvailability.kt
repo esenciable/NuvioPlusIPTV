@@ -26,6 +26,12 @@ internal data class PlaybackAvailability(
     val isLoaded: Boolean = false,
     /** True when the built-in Usenet sources are enabled and have a provider and an indexer. */
     val usenetReady: Boolean = false,
+    /**
+     * True when at least one native VOD source (our in-APK Magis engine) is configured. Native
+     * sources are not addons and are not scrapers, so nothing else in this predicate can see
+     * them; without it the Play button stays greyed and the stream pipeline is never called.
+     */
+    private val nativeVodAvailable: Boolean = false,
     private val cachedMeta: (String, String) -> Meta? = { _, _ -> null },
     private val serverStreams: (String, String) -> Boolean = { _, _ -> false }
 ) {
@@ -40,6 +46,8 @@ internal data class PlaybackAvailability(
         scrapers.any { it.enabled && it.supportsType(type) } ||
         // Built-in sources are searched on play, so a title can play even with no addon installed.
         (usenetReady && builtInUsenetCanSearch(type, videoId)) ||
+        // Movies and series only: the native engine is a VOD source, live stays the IPTV path.
+        (nativeVodAvailable && (type == "movie" || type == "series")) ||
         serverStreams(type, videoId) ||
         // Live TV fork: your IPTV provider's On Demand may have it (offered as "📡 On Demand").
         ((type == "movie" || type == "series") && com.nuvio.tv.livetv.ondemand.OnDemandStreams.offeredInStreams)

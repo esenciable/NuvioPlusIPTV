@@ -1335,7 +1335,9 @@ class LiveTvPlaybackController @Inject constructor(
             return
         }
         // Something chosen to play (back from the background through a launcher row, say):
-        // that wins over picking up what was on before.
+        // that wins over picking up what was on before. Cleared BEFORE the native resolve below:
+        // a native channel returns early from play(), and a state left behind there would still
+        // win over the playback the viewer just asked for.
         resumeAfterBackground = null
         if (previousChannelKey != channel.key) recentStalls.clear()
         shiftStartPending = false

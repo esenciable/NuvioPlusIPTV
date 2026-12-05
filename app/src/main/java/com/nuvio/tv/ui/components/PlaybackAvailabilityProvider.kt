@@ -12,6 +12,7 @@ import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.streams.PlaybackAvailability
 import com.nuvio.tv.core.usenet.UsenetSourceSettings
 import com.nuvio.tv.data.local.PluginDataStore
+import com.nuvio.tv.ext.livetv.data.NativeVodSources
 import com.nuvio.tv.data.mediaserver.ServerRepository
 import com.nuvio.tv.data.mediaserver.ServerStreams
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -37,7 +38,8 @@ internal class PlaybackAvailabilityViewModel @Inject constructor(
     metaRepository: MetaRepository,
     usenetSettings: UsenetSourceSettings,
     serverRepository: ServerRepository,
-    serverStreams: ServerStreams
+    serverStreams: ServerStreams,
+    private val nativeVodSources: NativeVodSources,
 ) : ViewModel() {
     private val enabledScrapers = if (AppFeaturePolicy.pluginsEnabled) {
         combine(pluginDataStore.scrapers, pluginDataStore.pluginsEnabled) { scrapers, enabled ->
@@ -62,6 +64,9 @@ internal class PlaybackAvailabilityViewModel @Inject constructor(
             scrapers,
             isLoaded = true,
             usenetReady = usenet,
+            // Re-evaluated per emission: a native source reports `isConfigured` from its live
+            // config, so a portal rotation lands on the next refresh without restarting the app.
+            nativeVodAvailable = nativeVodSources.configuredSources().isNotEmpty(),
             cachedMeta = metaRepository::getCachedMeta,
             serverStreams = serverStreams::canServe
         )

@@ -2465,6 +2465,7 @@ Utilizas esta función bajo tu entera responsabilidad. P2P se puede desactivar e
     <string name="update_error_check_failed">Error al buscar actualizaciones</string>
     <string name="update_error_download_failed">Error en la descarga</string>
     <string name="update_error_apk_missing">Falta el archivo descargado</string>
+    <string name="update_error_not_enough_space">No hay espacio libre suficiente para actualizar: necesita %1$d MB y este dispositivo tiene %2$d MB. Libera espacio e inténtalo de nuevo.</string>
 
     <!-- Profile PIN errors -->
     <string name="profile_pin_save_error">No se pudo guardar el PIN. Inténtalo de nuevo.</string>

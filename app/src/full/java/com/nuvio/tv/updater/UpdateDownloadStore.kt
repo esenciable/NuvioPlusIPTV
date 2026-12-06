@@ -2,6 +2,7 @@ package com.nuvio.tv.updater
 
 import android.content.Context
 import com.nuvio.tv.BuildConfig
+import com.nuvio.tv.R
 import com.nuvio.tv.updater.model.AppUpdate
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -55,6 +56,22 @@ class UpdateDownloadStore @Inject constructor(
     ): Result<File> = downloadMutex.withLock {
         downloadedFileFor(update)?.let { return@withLock Result.success(it) }
         val destination = destinationFor(update)
+        val required = UpdateSpace.requiredToDownload(update.assetSizeBytes ?: 0L)
+        val available = UpdateSpace.availableBytes(context.filesDir)
+        if (!UpdateSpace.hasRoom(available, required)) {
+            // The file would land in app storage and never install from it, so it is not downloaded at all.
+            return@withLock Result.failure(
+                NotEnoughSpaceException(
+                    requiredBytes = required,
+                    availableBytes = available,
+                    message = context.getString(
+                        R.string.update_error_not_enough_space,
+                        UpdateSpace.megabytes(required),
+                        UpdateSpace.megabytes(available)
+                    )
+                )
+            )
+        }
         apkDownloader.download(update.assetUrl, destination, update.assetSha256, onProgress)
             .onSuccess { file ->
                 updatesDir.listFiles()?.filter { it != file }?.forEach { it.delete() }

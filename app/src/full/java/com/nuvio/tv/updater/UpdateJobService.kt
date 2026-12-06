@@ -133,6 +133,16 @@ class UpdateJobService : JobService() {
         if (!canInstallSilently(applicationContext) || !preferences.autoInstallEnabled.first()) return
         val (tag, apkFile) = entryPoint.updateDownloadStore().pendingInstall() ?: return
         if (tag == preferences.ignoredTag.first()) return
+        val requiredBytes = UpdateSpace.requiredToInstall(apkFile.length())
+        val availableBytes = UpdateSpace.availableBytes(applicationContext.filesDir)
+        if (!UpdateSpace.hasRoom(availableBytes, requiredBytes)) {
+            Log.d(
+                TAG,
+                "Skipping idle install of $tag: it needs ${UpdateSpace.megabytes(requiredBytes)} MB " +
+                    "and ${UpdateSpace.megabytes(availableBytes)} MB are free"
+            )
+            return
+        }
         playbackPolicy.checkpoint()
         Log.d(TAG, "Installing $tag while the device is idle")
         preferences.setAutoInstalledTag(tag)

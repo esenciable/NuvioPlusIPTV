@@ -326,6 +326,22 @@ class UpdateViewModel @Inject constructor(
             return
         }
 
+        val requiredToInstall = UpdateSpace.requiredToInstall(apkFile.length())
+        val availableBytes = UpdateSpace.availableBytes(context.filesDir)
+        if (!UpdateSpace.hasRoom(availableBytes, requiredToInstall)) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = context.getString(
+                        R.string.update_error_not_enough_space,
+                        UpdateSpace.megabytes(requiredToInstall),
+                        UpdateSpace.megabytes(availableBytes)
+                    ),
+                    showBanner = true
+                )
+            }
+            return
+        }
+
         _uiState.update { it.copy(showUnknownSourcesDialog = false) }
         // Without dex metadata a session install gains nothing over the system installer, whose screen stays up
         // while the app is closed for the install and offers to open it again.

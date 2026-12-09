@@ -155,6 +155,36 @@ class PpcineesVodClientTest {
         assertEquals(1, attempts)
     }
 
+    @Test
+    fun `a search the published base cannot answer retries once on the baked base`() = runTest {
+        // El portal publica api_url2, pero ese host puede contestar `error1` en search
+        // (surfclick.vd7au6.com, dic 2026) mientras el base horneado sirve todo el flujo.
+        val searchOn = mutableMapOf<String, Int>()
+        val client = PpcineesVodClient(
+            send = { url, _, _ ->
+                val host = url.substringAfter("https://").substringBefore('/')
+                if (url.endsWith("/api/search/result")) searchOn[host] = (searchOn[host] ?: 0) + 1
+                when {
+                    url.endsWith("/api/public/init") -> INIT_JSON_WITH_CDN_BASE
+                    host == "surfclick.vd7au6.com" -> "error1"
+                    else -> PpcineesFixtures.SEARCH_RESULT_BODY
+                }
+            },
+            decrypt = DECODE,
+            nowMs = { NOW_MS },
+            deviceId = { DEVICE_ID },
+        )
+
+        val item = client.search("Camino hacia el terror", 2003)
+
+        assertEquals(PpcineesFixtures.SEARCH_RESULT_ID, item?.id)
+        assertEquals(
+            "one retry on the baked base, not a loop",
+            1,
+            searchOn[PpcineesProtocol.BASE_URL.substringAfter("https://").substringBefore('/')],
+        )
+    }
+
     private fun client(transport: FakeTransport) = PpcineesVodClient(
         send = transport::send,
         decrypt = DECODE,

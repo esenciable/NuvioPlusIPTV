@@ -102,7 +102,14 @@ internal class PpcineesVodClient(
         val keyword = title.trim()
         if (keyword.isEmpty()) return emptyList()
         if (!ensureInitialized()) return emptyList()
-        val json = request(SEARCH_PATH, "kw=${formEncode(keyword)}&pn=1") ?: return emptyList()
+        val body = "kw=${formEncode(keyword)}&pn=1"
+        val json = request(SEARCH_PATH, body)
+            // The portal can publish an api_url2 whose search endpoint is broken while the baked
+            // base serves every call (surfclick.vd7au6.com answered `error1` to search, dic 2026):
+            // one retry against the baked base, without moving the published base — init and
+            // info_new still work there and every later search does not pay the round trip twice.
+            ?: bakedBaseRequest(SEARCH_PATH, body)
+            ?: return emptyList()
         return PpcineesParser.parseSearch(json)
     }
 
@@ -137,12 +144,25 @@ internal class PpcineesVodClient(
     }
 
     /**
+     * La misma request contra el base horneado del protocolo, sin cambiar [baseUrl]: para el
+     * reintento de búsqueda cuando el base publicado contesta mal. `null` si el base horneado ES
+     * el base publicado (nada que reintentar).
+     */
+    private suspend fun bakedBaseRequest(path: String, body: String, curTime: String = nowMs().toString()): String? {
+        if (baseUrl == PpcineesProtocol.BASE_URL) return null
+        return requestOn(PpcineesProtocol.BASE_URL, path, body, curTime)
+    }
+
+    /**
      * Un POST firmado. [curTime] es el valor que viaja TANTO como header `cur_time` como, cuando el
      * llamador firma un cuerpo, dentro de ese cuerpo — una sola lectura de reloj por llamada.
      */
-    private suspend fun request(path: String, body: String, curTime: String = nowMs().toString()): String? {
+    private suspend fun request(path: String, body: String, curTime: String = nowMs().toString()): String? =
+        requestOn(baseUrl, path, body, curTime)
+
+    private suspend fun requestOn(host: String, path: String, body: String, curTime: String): String? {
         val headers = PpcineesProtocol.headers(deviceId(), curTime, token)
-        val url = baseUrl + path
+        val url = host + path
         return try {
             val plain = decrypt(send(url, headers, body))
             // The body and the token never reach the log: only the path and whether it answered.

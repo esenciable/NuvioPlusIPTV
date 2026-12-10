@@ -9,6 +9,8 @@ import com.nuvio.tv.ext.livetv.platform.TmdbTitleLookup
 import com.nuvio.tv.ext.livetv.ppcinees.PpcineesDevice
 import com.nuvio.tv.ext.livetv.ppcinees.PpcineesVodClient
 import com.nuvio.tv.ext.livetv.ppcinees.PpcineesVodSource
+import com.nuvio.tv.ext.vod.net.EsencialVodHttp
+import com.nuvio.tv.ext.vod.streams.EsencialVodStreamSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -68,6 +70,13 @@ object PpcineesVodModule {
         lookup: MagisTitleLookup,
     ): PpcineesVodSource = PpcineesVodSource(lookup = lookup, client = client)
 
+    @Provides
+    @Singleton
+    internal fun provideEsencialVodStreamSource(
+        lookup: MagisTitleLookup,
+        http: EsencialVodHttp,
+    ): EsencialVodStreamSource = EsencialVodStreamSource(lookup = lookup, http = http)
+
     /**
      * La lista que consume el pipeline de streams: DramaGo (PPCinees) entra como UNA entrada más,
      * junto a cualquier otra fuente nativa que el build traiga — Magis VOD llega desde
@@ -80,5 +89,6 @@ object PpcineesVodModule {
     internal fun provideNativeVodSources(
         ppcinees: PpcineesVodSource,
         magisVod: com.nuvio.tv.ext.livetv.magis.MagisVodSource,
-    ): NativeVodSources = NativeVodSources(listOf(ppcinees, magisVod))
+        esencialVod: EsencialVodStreamSource,
+    ): NativeVodSources = NativeVodSources(listOf(ppcinees, magisVod, esencialVod))
 }

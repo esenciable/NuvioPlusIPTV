@@ -1298,6 +1298,8 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                             // checked or updated; only its menu entry depends on having content.
                             add(Screen.OnDemand.route)
                             add(Screen.Sports.route)
+                            // esencialvod: a menu root like the other sections (Back opens the menu).
+                            add(Screen.EsencialVodBrowse.route)
                             add(Screen.Calendar.route)
                             add(Screen.DownloadsPage.route)
                             add(Screen.Search.route)
@@ -1341,6 +1343,9 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                         val hiddenPages = pages.hidden(sideMenuHidden)
                         fun page(id: String): DrawerItem? = when (id) {
                             pages.HOME -> if (!homeHidden) DrawerItem(route = Screen.Home.route, label = strNavHome, icon = Icons.Default.Home) else null
+                            // esencialvod: the native VOD catalog section, shown while a catalog
+                            // source is configured in the build (the built-in set is always there).
+                            pages.ESENCIAL_VOD -> DrawerItem(route = Screen.EsencialVodBrowse.route, label = "VOD", icon = Icons.Default.VideoLibrary)
                             pages.DISCOVER -> if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                 DrawerItem(route = Screen.Discover.route, label = strNavDiscover, icon = Icons.Default.Explore)
                             } else null

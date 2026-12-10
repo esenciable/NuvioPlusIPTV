@@ -80,6 +80,9 @@ import com.nuvio.tv.ui.screens.cast.CastDetailScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionMode
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
 import com.nuvio.tv.ui.screens.tmdb.TmdbEntityBrowseScreen
+import com.nuvio.tv.ext.vod.ui.EsencialVodBrowseScreen
+import com.nuvio.tv.ext.vod.ui.EsencialVodDetailScreen
+import com.nuvio.tv.ext.vod.ui.EsencialVodDetailViewModel
 import com.nuvio.tv.ui.screens.home.HeroBackdropState
 
 @Composable
@@ -2174,6 +2177,31 @@ private fun PlaybackNavHost(
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     navController.navigate(Screen.Detail.createRoute(itemId, itemType, addonBaseUrl))
                 },
+                onBackPress = { navController.popBackStack() }
+            )
+        }
+
+        // esencialvod: the native catalog browse screen (the four sources' posters, paging, search).
+        composable(Screen.EsencialVodBrowse.route) {
+            EsencialVodBrowseScreen(
+                onOpenTitle = { catalogId, itemId, kind ->
+                    navController.navigate(
+                        Screen.EsencialVodDetail.createRoute(catalogId, itemId, kind)
+                    )
+                },
+                onBackPress = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Screen.EsencialVodDetail.route,
+            arguments = listOf(
+                navArgument(EsencialVodDetailViewModel.ARG_CATALOG_ID) { type = NavType.StringType },
+                navArgument(EsencialVodDetailViewModel.ARG_ITEM_ID) { type = NavType.StringType },
+                navArgument(EsencialVodDetailViewModel.ARG_ITEM_KIND) { type = NavType.StringType }
+            )
+        ) {
+            EsencialVodDetailScreen(
                 onBackPress = { navController.popBackStack() }
             )
         }

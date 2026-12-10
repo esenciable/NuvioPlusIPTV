@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.resolveContentLanguage
+import com.nuvio.tv.ext.vod.domain.EsencialVodKind
 import java.net.URLEncoder
 
 sealed class Screen(val route: String) {
@@ -253,6 +254,23 @@ sealed class Screen(val route: String) {
         ): String {
             return "tmdb_entity_browse/${encode(entityKind)}/$entityId/${encode(entityName)}?sourceType=${encode(sourceType)}"
         }
+    }
+
+    /** esencialvod: the native catalog browse screen (the four sources' posters, paging, search). */
+    data object EsencialVodBrowse : Screen("esencialvod_browse")
+
+    /** esencialvod: one title's own page (poster, synopsis, episodes) from ONE catalog. */
+    data object EsencialVodDetail : Screen("esencialvod_detail/{catalogId}/{itemId}/{itemKind}") {
+        private fun encode(value: String): String =
+            URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+        /** The catalog slug + the card's own id + the kind — what the detail VM needs. */
+        fun createRoute(catalogId: String, itemId: String, kind: EsencialVodKind): String =
+            "esencialvod_detail/${encode(catalogId)}/${encode(itemId)}/" +
+                (if (kind == EsencialVodKind.SERIES) KIND_SERIES else KIND_MOVIE)
+
+        const val KIND_MOVIE = "movie"
+        const val KIND_SERIES = "series"
     }
 }
 

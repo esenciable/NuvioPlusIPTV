@@ -138,10 +138,12 @@ sealed class Screen(val route: String) {
     data object Search : Screen("search")
     data object Discover : Screen("discover")
     data object Library : Screen("library")
+    data object Calendar : Screen("calendar")
     data object Settings : Screen("settings")
     data object LiveTv : Screen("live_tv")
     data object LiveTvPlayer : Screen("live_tv_player")
     data object LiveTvSettings : Screen("live_tv_settings")
+    data object LiveTvMultiview : Screen("live_tv_multiview")
     data object OnDemand : Screen("on_demand")
     /** Live TV fork: recorded shows. */
     data object Recordings : Screen("recordings")

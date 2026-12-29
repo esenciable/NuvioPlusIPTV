@@ -396,6 +396,33 @@ class LiveTvDriveSync @Inject constructor(
      * decides.
      */
     private fun merge(base: JSONObject?, local: JSONObject, remote: JSONObject, localWinsWithoutBase: Boolean): JSONObject {
+        val out = JSONObject(mergeSettings(base, local, remote, localWinsWithoutBase).toString())
+        // What you follow in Sports (per profile) is combined, never replaced: the other TV's
+        // copy may be older, empty, or from an install that never had your leagues.
+        val followKeys = HashSet<String>().apply {
+            local.keys().forEach { if (it.startsWith(FOLLOWS_KEY)) add(it) }
+            remote.keys().forEach { if (it.startsWith(FOLLOWS_KEY)) add(it) }
+        }
+        followKeys.forEach { k ->
+            val l = local.optJSONObject(k)?.optString("v")
+            val r = remote.optJSONObject(k)?.optString("v")
+            val b = base?.optJSONObject(k)?.optString("v")
+            val merged = when {
+                l.isNullOrBlank() && r.isNullOrBlank() -> null
+                l.isNullOrBlank() -> r
+                r.isNullOrBlank() -> l
+                else -> com.nuvio.tv.livetv.sports.SportsFollows.merged(
+                    b?.takeIf { it.isNotBlank() }?.let { com.nuvio.tv.livetv.sports.SportsFollows.fromJson(it) },
+                    com.nuvio.tv.livetv.sports.SportsFollows.fromJson(l),
+                    com.nuvio.tv.livetv.sports.SportsFollows.fromJson(r)
+                ).toJson()
+            }
+            if (merged != null) out.put(k, JSONObject().put("t", "str").put("v", merged))
+        }
+        return out
+    }
+
+    private fun mergeSettings(base: JSONObject?, local: JSONObject, remote: JSONObject, localWinsWithoutBase: Boolean): JSONObject {
         if (base == null) return if (localWinsWithoutBase) local else remote
         val out = JSONObject(remote.toString())
         val keys = HashSet<String>().apply {
@@ -587,6 +614,8 @@ class LiveTvDriveSync @Inject constructor(
 
     private companion object {
         const val TAG = "LiveTvDriveSync"
+        /** What you follow in Sports ('sports_mine', and each profile's own 'sports_mine_p2'...). */
+        const val FOLLOWS_KEY = "sports_mine"
         /** Settings that are lists of sources, merged source by source. */
         val SOURCE_LISTS = setOf("playlists", "epg_sources")
         const val MODE_APPDATA = "appdata"

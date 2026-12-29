@@ -5,7 +5,9 @@ import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.data.mapper.toDomain
 import com.nuvio.tv.data.mediaserver.ServerCatalog
+import com.nuvio.tv.data.mapper.toEpisodeSchedule
 import com.nuvio.tv.data.mediaserver.ServerItemRef
+import com.nuvio.tv.domain.model.EpisodeScheduleResult
 import com.nuvio.tv.data.mediaserver.messageRes
 import com.nuvio.tv.data.mediaserver.serverFailure
 import com.nuvio.tv.data.remote.api.AddonApi
@@ -581,6 +583,38 @@ class MetaRepositoryImpl @Inject constructor(
      * query portions. Shared by URL construction and cache keying so the two
      * always normalize equivalent base URLs identically.
      */
+    override suspend fun getEpisodeSchedule(type: String, id: String): EpisodeScheduleResult {
+        if (ServerItemRef.isServerId(id)) return EpisodeScheduleResult.Missing
+        val addons = installedAddonsOrEmpty()
+        val requestedType = type.trim()
+        val inferredType = inferCanonicalType(requestedType, id)
+        val candidates = LinkedHashSet<Pair<Addon, String>>()
+        addons.forEach { addon ->
+            val candidateType = addon.supportedCandidateType(requestedType, inferredType)
+            if (candidateType != null && addon.supportsMetaId(id)) candidates.add(addon to candidateType)
+        }
+        if (candidates.isEmpty()) {
+            selectPrimaryMetaCandidate(addons, requestedType, inferredType)?.let { candidates.add(it) }
+        }
+        var failed = false
+        for ((addon, candidateType) in candidates) {
+            try {
+                val response = api.getMetaSchedule(buildMetaUrl(addon.baseUrl, candidateType, id))
+                val meta = response.body()?.meta
+                if (response.isSuccessful && !meta?.name.isNullOrBlank()) {
+                    return EpisodeScheduleResult.Found(meta!!.toEpisodeSchedule())
+                }
+                if (!response.isSuccessful && response.code() != 404) failed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(TAG, "Episode schedule fetch failed addonId=${addon.id} type=$candidateType id=$id: ${e.javaClass.simpleName}")
+                failed = true
+            }
+        }
+        return if (failed) EpisodeScheduleResult.Failed else EpisodeScheduleResult.Missing
+    }
+
     private fun splitAddonBaseUrl(baseUrl: String): Pair<String, String> {
         val cleanBaseUrl = baseUrl.trimEnd('/')
         val queryStart = cleanBaseUrl.indexOf('?')

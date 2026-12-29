@@ -13,6 +13,12 @@ import java.util.concurrent.TimeUnit
 /** A goal, touchdown or basket worth listing on the game page. */
 data class ScoringPlay(val clock: String, val teamAbbr: String?, val text: String, val awayScore: String?, val homeScore: String?)
 
+/** One line of a football match's team stats, e.g. "Shots": 15 and 7. */
+data class MatchStat(val label: String, val home: String, val away: String)
+
+/** What a game's own page at ESPN adds: the scoring, and for football the team stats. */
+data class GameSummary(val plays: List<ScoringPlay> = emptyList(), val stats: List<MatchStat> = emptyList())
+
 /**
  * The free data sources: ESPN's public scoreboard feed (scores, clocks, logos, team colors and
  * US networks; no key) and sporting-events.org (dates of events ESPN doesn't cover).
@@ -27,7 +33,29 @@ internal class SportsFeeds {
         .retryOnConnectionFailure(true)
         .build()
 
+    /** Set once ESPN's usual address has refused us and its other one has answered. */
+    @Volatile private var useEspnWeb = false
+
+    /**
+     * ESPN refuses some addresses (VPN servers, usually) with 403: its web address, which serves
+     * the same data, is tried then, and kept for as long as it keeps answering.
+     */
     private fun get(url: String): String {
+        if (!url.startsWith(ESPN_HOST)) return fetch(url)
+        val web = ESPN_WEB_HOST + url.removePrefix(ESPN_HOST)
+        val preferred = if (useEspnWeb) web else url
+        val other = if (useEspnWeb) url else web
+        return try {
+            fetch(preferred)
+        } catch (e: java.io.IOException) {
+            if (e.message != "HTTP 403") throw e
+            val answer = runCatching { fetch(other) }.getOrElse { throw e }
+            useEspnWeb = other == web
+            answer
+        }
+    }
+
+    private fun fetch(url: String): String {
         val req = Request.Builder().url(url)
             .header("Accept", "application/json")
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36")
@@ -52,6 +80,10 @@ internal class SportsFeeds {
     fun scoreboardDefaultRaw(league: League): String =
         get("$ESPN${league.espnPath}/scoreboard?limit=1000${league.espnQuery}")
 
+    fun standingsRaw(league: League): String = get("https://site.api.espn.com/apis/v2/sports/${league.espnPath}/standings")
+
+    fun broadcastRulesRaw(url: String): String = get(url)
+
     fun teamsRaw(league: League): String = get("$ESPN${league.espnPath}/teams?limit=1000")
 
     /**
@@ -61,8 +93,10 @@ internal class SportsFeeds {
     fun teamScheduleRaw(leaguePath: String, teamId: String, fixtures: Boolean): String =
         get("$ESPN$leaguePath/teams/$teamId/schedule" + if (fixtures) "?fixture=true" else "")
 
-    fun summary(league: League, espnId: String): List<ScoringPlay> =
-        parseSummary(JSONObject(get("$ESPN${league.espnPath}/summary?event=$espnId")))
+    fun summary(league: League, espnId: String): GameSummary {
+        val root = JSONObject(get("$ESPN${league.espnPath}/summary?event=$espnId"))
+        return GameSummary(parseSummary(root), if (league.sport == Sport.FOOTBALL) parseMatchStats(root) else emptyList())
+    }
 
     // ------------------------------------------------------------------ sporting-events.org
 
@@ -82,6 +116,8 @@ internal class SportsFeeds {
 
     companion object {
         private const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/"
+        private const val ESPN_HOST = "https://site.api.espn.com/"
+        private const val ESPN_WEB_HOST = "https://site.web.api.espn.com/"
         const val DATA_URL = "https://raw.githubusercontent.com/homelessbrian/nuvio-data/main/"
         const val WRESTLING_URL = DATA_URL + "wrestling.json"
 
@@ -663,6 +699,43 @@ internal class SportsFeeds {
             }
         }
 
+        /**
+         * Team stats for a football match. Empty (so nothing is shown) when ESPN has none, or
+         * sends placeholders: every one of possession, shots, corners and fouls at zero.
+         */
+        fun parseMatchStats(root: JSONObject): List<MatchStat> {
+            val teams = root.optJSONObject("boxscore")?.optJSONArray("teams") ?: return emptyList()
+            val bySide = HashMap<String, HashMap<String, String>>()
+            for (i in 0 until teams.length()) {
+                val t = teams.optJSONObject(i) ?: continue
+                val side = t.str("homeAway") ?: continue
+                val list = t.optJSONArray("statistics") ?: continue
+                val values = HashMap<String, String>()
+                for (j in 0 until list.length()) {
+                    val st = list.optJSONObject(j) ?: continue
+                    val name = st.str("name") ?: continue
+                    values[name] = st.str("displayValue") ?: continue
+                }
+                bySide[side] = values
+            }
+            val home = bySide["home"] ?: return emptyList()
+            val away = bySide["away"] ?: return emptyList()
+            fun number(v: String?) = v?.removeSuffix("%")?.toFloatOrNull()
+            val core = listOf("possessionPct", "totalShots", "shotsOnTarget", "wonCorners", "foulsCommitted")
+            if (core.all { (number(home[it]) ?: 0f) == 0f && (number(away[it]) ?: 0f) == 0f }) return emptyList()
+            val wanted = listOf(
+                "possessionPct" to "Possession", "totalShots" to "Shots", "shotsOnTarget" to "Shots on target",
+                "wonCorners" to "Corners", "foulsCommitted" to "Fouls", "yellowCards" to "Yellow cards", "redCards" to "Red cards"
+            )
+            return wanted.mapNotNull { (key, label) ->
+                val h = home[key]?.removeSuffix("%") ?: return@mapNotNull null
+                val a = away[key]?.removeSuffix("%") ?: return@mapNotNull null
+                // A red card row only when somebody has one.
+                if (key == "redCards" && (number(h) ?: 0f) == 0f && (number(a) ?: 0f) == 0f) return@mapNotNull null
+                if (key == "possessionPct") MatchStat(label, "$h%", "$a%") else MatchStat(label, h, a)
+            }
+        }
+
         fun parseSummary(root: JSONObject): List<ScoringPlay> {
             val out = ArrayList<ScoringPlay>()
             root.optJSONArray("scoringPlays")?.let { a ->
@@ -707,15 +780,33 @@ internal class SportsFeeds {
                     )
                 }
             }
+            // Football: the key events. ESPN's sentence starts with the scoreline, which pushes
+            // the scorer off the end of the line, so show just the name (and how it went in).
             if (out.isEmpty()) root.optJSONArray("keyEvents")?.let { a ->
+                val shortNames = HashMap<String, String>()
+                root.optJSONObject("header")?.optJSONArray("competitions")?.optJSONObject(0)?.optJSONArray("competitors")?.let { cs ->
+                    for (i in 0 until cs.length()) {
+                        val t = cs.optJSONObject(i)?.optJSONObject("team") ?: continue
+                        val id = t.str("id") ?: continue
+                        shortNames[id] = t.str("shortDisplayName") ?: continue
+                    }
+                }
                 for (i in 0 until a.length()) {
                     val p = a.optJSONObject(i) ?: continue
-                    val goal = p.optBoolean("scoringPlay", false) || p.optJSONObject("type")?.str("text")?.contains("Goal", true) == true
+                    val type = p.optJSONObject("type")?.str("text").orEmpty()
+                    val goal = p.optBoolean("scoringPlay", false) || type.contains("Goal", true)
                     if (!goal) continue
+                    val scorer = p.optJSONArray("participants")?.optJSONObject(0)?.optJSONObject("athlete")?.str("displayName")
+                    val text = p.str("text")
+                    val how = when {
+                        type.contains("Own", true) || text?.startsWith("Own Goal", true) == true -> " (own goal)"
+                        type.contains("Penalty", true) -> " (pen)"
+                        else -> ""
+                    }
                     out += ScoringPlay(
                         clock = p.optJSONObject("clock")?.str("displayValue").orEmpty(),
-                        teamAbbr = p.optJSONObject("team")?.let { it.str("abbreviation") ?: it.str("displayName") },
-                        text = p.str("text") ?: p.optJSONObject("type")?.str("text") ?: "Goal",
+                        teamAbbr = p.optJSONObject("team")?.let { t -> t.str("id")?.let { shortNames[it] } ?: t.str("abbreviation") ?: t.str("displayName") },
+                        text = scorer?.let { it + how } ?: text ?: type.ifBlank { "Goal" },
                         awayScore = null,
                         homeScore = null
                     )

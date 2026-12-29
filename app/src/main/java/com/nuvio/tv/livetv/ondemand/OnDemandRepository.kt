@@ -611,7 +611,8 @@ class OnDemandRepository @Inject constructor(
         title: String,
         year: Int?,
         season: Int?,
-        episode: Int?
+        episode: Int?,
+        episodeTitle: String? = null
     ): List<OnDemandSource> = withContext(Dispatchers.IO) {
         val kind = when (type.lowercase()) {
             "movie" -> VodKind.MOVIE
@@ -666,12 +667,8 @@ class OnDemandRepository @Inject constructor(
                 )
             } else if (season != null && episode != null) {
                 val episodes = info(item)?.episodes.orEmpty()
-                // Exact season and episode; if the provider lists the show as a single season
-                // (common for daily shows), match the episode number alone.
-                val ep = episodes.firstOrNull { it.season == season && it.episode == episode }
-                    ?: episodes.takeIf { list -> list.map { it.season }.distinct().size == 1 }
-                        ?.firstOrNull { it.episode == episode }
-                    ?: continue
+                // The episode's name, then the S01E05 in its file name, then the provider's numbers.
+                val ep = EpisodeMatch.pick(episodes, season, episode, episodeTitle, item.name) ?: continue
                 out += OnDemandSource(
                     "${pl.name} · S${season}E${episode} · ${ep.ext.uppercase()}", ep.url, headers,
                     title = item.name, year = item.year, providerName = pl.name, ext = ep.ext, tech = ep.tech,
@@ -679,7 +676,7 @@ class OnDemandRepository @Inject constructor(
                 )
             }
         }
-        out
+        SourceRanking.sort(out)
     }
 
     // ------------------------------------------------------------------ helpers

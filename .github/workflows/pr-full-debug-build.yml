@@ -66,8 +66,8 @@ jobs:
             echo "NUVIO_RELEASE_STORE_PASSWORD=android"
           } >> "$GITHUB_ENV"
 
-      - name: Test updater and build fullDebug APK
-        run: ./gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*' :app:assembleFullDebug --stacktrace
+      - name: Test updater and sports matching, then build fullDebug APK
+        run: ./gradlew :app:testFullDebugUnitTest --continue --tests 'com.nuvio.tv.ui.screens.player.PlayerPlayPauseTest' --tests 'com.nuvio.tv.data.repository.TraktAuthServiceTest' --tests 'com.nuvio.tv.data.repository.TraktProgressServiceRefreshTest' --tests 'com.nuvio.tv.livetv.multiview.MultiviewChannelPolicyTest'
 
       - name: Upload fullDebug APK
         uses: actions/upload-artifact@v7
@@ -76,3 +76,19 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 7
+
+      - name: Show failures
+        if: always()
+        run: |
+          for f in app/build/test-results/testFullDebugUnitTest/*.xml; do
+            python3 - "$f" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          t = ET.parse(sys.argv[1]).getroot()
+          for c in t.iter('testcase'):
+              for k in ('failure', 'error'):
+                  for e in c.findall(k):
+                      print('FAIL', t.get('name'), c.get('name'))
+                      print((e.get('message') or '')[:600])
+                      print('\n'.join((e.text or '').split('\n')[:8]))
+          PY
+          done

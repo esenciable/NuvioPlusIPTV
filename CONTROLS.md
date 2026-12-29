@@ -1,6 +1,6 @@
 # 🎮 Remote controls
 
-How to get around Nuvio + IPTV with your TV remote. [Back to the README](README.md)
+How to get around Nuvio Fusion with your TV remote. [Back to the README](README.md)
 
 ### In the guide
 | Button | Action |

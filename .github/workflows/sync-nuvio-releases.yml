@@ -187,7 +187,7 @@ jobs:
           mkdir -p out
           for f in $(find app/build/outputs/apk/full/release -name "*.apk"); do
             name=$(basename "$f" .apk)
-            cp "$f" "out/NuvioPlusIPTV-$TAG-${name#app-full-}.apk"
+            cp "$f" "out/NuvioFusion-$TAG-${name#app-full-}.apk"
           done
           ls -la out
 
@@ -196,16 +196,16 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ steps.merge.outputs.sha }}
-          name: Nuvio + IPTV ${{ env.TAG }}
+          name: Nuvio Fusion ${{ env.TAG }}
           prerelease: ${{ needs.check.outputs.prerelease == 'true' }}
           files: out/*.apk
           body: |
-            Nuvio + IPTV, based on Nuvio ${{ env.TAG }}: everything in Nuvio, plus Live TV with a TiviMate-style guide and On Demand from your IPTV provider.
+            Nuvio Fusion, based on Nuvio ${{ env.TAG }}: everything in Nuvio, plus Live TV with a TiviMate-style guide and On Demand from your IPTV provider.
 
             Nuvio's changes in this version: https://github.com/${{ env.UPSTREAM }}/releases/tag/${{ env.TAG }}
 
       # One link that always gives the newest APK (for a Downloader code):
-      # https://github.com/<you>/<repo>/releases/download/downloader/NuvioPlusIPTV.apk
+      # https://github.com/<you>/<repo>/releases/download/downloader/NuvioFusion.apk
       # It lives on its own "downloader" release, whose file is replaced each time. That release
       # has no version number, so the in-app updater ignores it, and in-app updates keep
       # working exactly as before.
@@ -216,11 +216,11 @@ jobs:
           APK=$(ls out/*universal*.apk 2>/dev/null | head -1)
           [ -z "$APK" ] && APK=$(ls out/*.apk | head -1)
           mkdir -p dl
-          cp "$APK" dl/NuvioPlusIPTV.apk
+          cp "$APK" dl/NuvioFusion.apk
           if ! gh release view downloader -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create downloader -R "$GITHUB_REPOSITORY" \
-              --title "Nuvio + IPTV for Downloader (always the newest version)" \
-              --notes "This file is replaced with the newest version every release, so one link (and one Downloader code) always installs the latest Nuvio + IPTV. Updates after that happen inside the app." \
+              --title "Nuvio Fusion for Downloader (always the newest version)" \
+              --notes "This file is replaced with the newest version every release, so one link (and one Downloader code) always installs the latest Nuvio Fusion. Updates after that happen inside the app." \
               --latest=false --prerelease
           fi
-          gh release upload downloader dl/NuvioPlusIPTV.apk -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload downloader dl/NuvioFusion.apk -R "$GITHUB_REPOSITORY" --clobber

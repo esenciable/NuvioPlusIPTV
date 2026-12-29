@@ -282,8 +282,11 @@ private fun SidebarNavigationItem(
     val colors = NuvioTheme.colors
     val shape = RoundedCornerShape(NuvioRadii.tokens.full)
     val palette = NuvioTheme.palette
+    val calm = isMenuEntry(iconRes, icon)
     val accentColor = palette.secondary
     val backgroundColorTarget = when {
+        calm && isFocused -> MenuFocus
+        calm && selected -> Color.White.copy(alpha = 0.08f)
         isFocused && selected -> accentColor.copy(alpha = 0.28f)
         isFocused -> Color.White.copy(alpha = 0.12f)
         selected -> accentColor.copy(alpha = 0.15f)
@@ -297,6 +300,9 @@ private fun SidebarNavigationItem(
     val backgroundColor = if (selected && !isFocused) backgroundColorTarget else animatedBackgroundColor
 
     val contentColorTarget = when {
+        calm && isFocused -> MenuFocusInk
+        calm && selected -> MenuCurrent
+        calm -> MenuIdle
         selected -> accentColor
         isFocused -> colors.TextPrimary
         else -> colors.text.onOverlay
@@ -308,8 +314,11 @@ private fun SidebarNavigationItem(
     )
     val contentColor = if (selected && !isFocused) contentColorTarget else animatedContentColor
 
-    val iconBrush = if (selected) palette.accentBrush() else null
+    val iconBrush = if (selected && !calm) palette.accentBrush() else null
     val iconTintTarget = when {
+        calm && isFocused -> MenuFocusInk
+        calm && selected -> MenuCurrent
+        calm -> MenuIdle
         selected -> Color.White
         isFocused -> colors.TextPrimary
         else -> colors.text.onOverlay
@@ -346,7 +355,10 @@ private fun SidebarNavigationItem(
         border = CardDefaults.border(
             border = androidx.tv.material3.Border.None,
             focusedBorder = androidx.tv.material3.Border(
-                border = androidx.compose.foundation.BorderStroke(NuvioStrokes.tokens.thin, Color.Transparent),
+                border = androidx.compose.foundation.BorderStroke(
+                    NuvioStrokes.tokens.thin,
+                    Color.Transparent
+                ),
                 shape = shape
             )
         ),
@@ -361,6 +373,7 @@ private fun SidebarNavigationItem(
                     this.selected = selected
                 }
                 .fillMaxWidth()
+                .currentPageBar(calm && selected)
                 .padding(horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, vertical = 7.dp), // Live TV fork: slimmer items, so every page fits in the one menu
             verticalAlignment = Alignment.CenterVertically
         ) {

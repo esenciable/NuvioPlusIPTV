@@ -1,6 +1,7 @@
 package com.nuvio.tv.domain.repository
 
 import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.domain.model.EpisodeScheduleResult
 import com.nuvio.tv.domain.model.Meta
 import kotlinx.coroutines.flow.Flow
 
@@ -28,5 +29,8 @@ interface MetaRepository {
      */
     fun getCachedMeta(type: String, id: String): Meta?
     
+    /** Episode air dates for a series, from the first meta addon that has them. */
+    suspend fun getEpisodeSchedule(type: String, id: String): EpisodeScheduleResult
+
     fun clearCache()
 }

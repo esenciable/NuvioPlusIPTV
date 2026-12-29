@@ -103,6 +103,7 @@ class LiveTvSettingsViewModel @Inject constructor(
     fun setEpgEnabled(id: String, enabled: Boolean) = viewModelScope.launch { repository.setEpgEnabled(id, enabled) }
 
     fun refreshAll() = repository.refreshAll(force = true)
+    fun setAutoGuides(on: Boolean) = repository.setAutoGuides(on)
 
     fun unhideChannel(key: String) = viewModelScope.launch { prefs.setChannelHidden(key, false) }
     fun unhideAllChannels() = viewModelScope.launch { prefs.clearHiddenChannels() }

@@ -38,6 +38,7 @@ import com.nuvio.tv.ui.screens.detail.MetaDetailsScreen
 import com.nuvio.tv.ui.screens.home.HomeScreen
 import com.nuvio.tv.ui.screens.addon.AddonManagerScreen
 import com.nuvio.tv.ui.screens.addon.CatalogOrderScreen
+import com.nuvio.tv.ui.screens.calendar.CalendarScreen
 import com.nuvio.tv.ui.screens.library.LibraryScreen
 import com.nuvio.tv.ui.screens.player.PlayerExitReason
 import com.nuvio.tv.ui.screens.player.PlayerScreen
@@ -1283,6 +1284,12 @@ private fun PlaybackNavHost(
                         )
                     )
                 },
+                onOpenSports = {
+                    navController.navigate(Screen.Sports.route) {
+                        popUpTo(navController.graph.startDestinationId) { saveState = true }
+                        launchSingleTop = true
+                    }
+                },
                 onOpenLiveTv = {
                     // Put the guide underneath, so Back from full screen lands on the guide
                     // with this channel highlighted (not back in search).
@@ -1324,6 +1331,22 @@ private fun PlaybackNavHost(
                             itemType = itemType,
                             addonBaseUrl = addonBaseUrl,
                             heroBackdropUrl = heroBackdrop
+                        )
+                    )
+                }
+            )
+        }
+
+        composable(Screen.Calendar.route) {
+            CalendarScreen(
+                showBuiltInHeader = !hideBuiltInHeaders,
+                onEpisodeClick = { info ->
+                    navController.navigate(
+                        Screen.Detail.createRoute(
+                            itemId = info.contentId,
+                            itemType = info.contentType,
+                            returnFocusSeason = info.season,
+                            returnFocusEpisode = info.episode
                         )
                     )
                 }
@@ -1378,6 +1401,21 @@ private fun PlaybackNavHost(
                         popUpTo(navController.graph.startDestinationId) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
+                    }
+                },
+                onOpenMultiview = {
+                    navController.navigate(Screen.LiveTvMultiview.route) { launchSingleTop = true }
+                }
+            )
+        }
+
+        composable(Screen.LiveTvMultiview.route) {
+            com.nuvio.tv.livetv.multiview.MultiviewScreen(
+                onBack = {
+                    if (!navController.popBackStack(Screen.LiveTv.route, inclusive = false)) {
+                        navController.navigate(Screen.LiveTv.route) {
+                            popUpTo(Screen.LiveTvMultiview.route) { inclusive = true }
+                        }
                     }
                 }
             )

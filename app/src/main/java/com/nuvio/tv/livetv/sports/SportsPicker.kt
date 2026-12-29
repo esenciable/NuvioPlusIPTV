@@ -271,7 +271,7 @@ fun SportsPicker(viewModel: SportsViewModel, onClose: () -> Unit) {
                                     .steadyRowKeys(leagueRowState, i, leagues.size) { j -> leagueReq(leagues[j].id) },
                                 league = l,
                                 selected = l.id == league?.id,
-                                followed = l.id in follows.pins,
+                                followed = if (l.kind != LeagueKind.EVENT && !l.guideOnly) l.id in follows.leagues else l.id in follows.pins,
                                 teamsFollowed = follows.teams.count { it.leagueId == l.id },
                                 inRegion = SportsCatalog.shown(l, settings),
                                 onFocused = { leagueId = l.id },
@@ -281,14 +281,30 @@ fun SportsPicker(viewModel: SportsViewModel, onClose: () -> Unit) {
                     }
                     Spacer(Modifier.height(10.dp))
                     if (league != null) {
-                        val followed = league.id in follows.pins
+                        // A league with teams: "Follow" has to make its games count as yours (My
+                        // Sports, the giant card), not just add its button to the top bar — those
+                        // used to be the same action here, so pressing Follow on a team league
+                        // (NBA, say) pinned it without ever setting follows.leagues, and its games
+                        // never showed as "mine" even with a game live. An event sport (UFC, F1…)
+                        // or a guide-only league already counts as yours through its pin or its
+                        // guide words, so those stay pin-only.
+                        val followsAsLeague = league.kind != LeagueKind.EVENT && !league.guideOnly
+                        val followed = if (followsAsLeague) league.id in follows.leagues else league.id in follows.pins
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Following a league: its row on My Sports. A league with teams is
-                            // there to browse; an event sport's events (UFC, F1…) count as yours.
                             SportsPill(
                                 if (followed) "★  Following ${league.name}" else "☆  Follow ${league.name}",
                                 selected = followed,
-                                onClick = { viewModel.repo.togglePin(league.id) }
+                                onClick = {
+                                    if (followsAsLeague) {
+                                        val nowFollowed = league.id !in follows.leagues
+                                        viewModel.repo.toggleLeague(league.id)
+                                        // Keep its top-bar button in step (also fixes anyone stuck
+                                        // mid-way by the old pin-only behavior).
+                                        if ((league.id in follows.pins) != nowFollowed) viewModel.repo.togglePin(league.id)
+                                    } else {
+                                        viewModel.repo.togglePin(league.id)
+                                    }
+                                }
                             )
                             if (league.guideOnly || league.kind == LeagueKind.EVENT) {
                                 SportsPill("＋  Follow a Name…", onClick = { askWord = true })

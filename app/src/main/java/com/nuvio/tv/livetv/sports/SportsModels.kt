@@ -195,8 +195,20 @@ data class SportsSettings(
     /** "eventId|channelKey": channels you said aren't showing that game. */
     val blocked: Set<String> = emptySet(),
     /** A team ("family|team id", see [SportsCatalog.teamFamily]) -> the channel for all its games (a team's own sports network). */
-    val teamChannels: Map<String, String> = emptyMap()
+    val teamChannels: Map<String, String> = emptyMap(),
+    /** Your own JSON file of "usually shown on" channels, overriding the built-in guesses. Optional. */
+    val broadcastRulesUrl: String = "",
+    /** The language you want to hear ("en", "de"…); channels in it are listed first. "" = no preference. */
+    val language: String = "en",
+    /** League id -> the channel you stayed on last time for it (learned, not picked). */
+    val usualChannels: Map<String, String> = emptyMap(),
+    /** The old small match cards (team colour bands) instead of the ones with a time block. */
+    val classicSmallCards: Boolean = false
 ) {
+    /** [channelKey] is now the channel you usually watch for [leagueId] (the newest 80 leagues are kept). */
+    fun withUsual(leagueId: String, channelKey: String): SportsSettings =
+        copy(usualChannels = (usualChannels - leagueId + (leagueId to channelKey)).entries.toList().takeLast(80).associate { it.key to it.value })
+
     fun toJson(): String = JSONObject()
         .put("showInSidebar", showInSidebar)
         .put("region", region)
@@ -214,6 +226,10 @@ data class SportsSettings(
         .put("eventChannels", JSONObject(eventChannels as Map<*, *>))
         .put("blocked", JSONArray(blocked.toList()))
         .put("teamChannels", JSONObject(teamChannels as Map<*, *>))
+        .put("broadcastRulesUrl", broadcastRulesUrl)
+        .put("language", language)
+        .put("usualChannels", JSONObject(usualChannels as Map<*, *>))
+        .put("classicSmallCards", classicSmallCards)
         .toString()
 
     companion object {
@@ -239,7 +255,11 @@ data class SportsSettings(
                     networkChannels = o.optJSONObject("networkChannels").stringMap(),
                     eventChannels = o.optJSONObject("eventChannels").stringMap(),
                     blocked = o.optJSONArray("blocked").strings().toSet(),
-                    teamChannels = o.optJSONObject("teamChannels").stringMap()
+                    teamChannels = o.optJSONObject("teamChannels").stringMap(),
+                    broadcastRulesUrl = o.optString("broadcastRulesUrl", ""),
+                    language = o.optString("language", d.language),
+                    usualChannels = o.optJSONObject("usualChannels").stringMap(),
+                    classicSmallCards = o.optBoolean("classicSmallCards", d.classicSmallCards)
                 )
             }.getOrDefault(SportsSettings())
         }
@@ -319,6 +339,35 @@ data class SportsFollows(
         .toString()
 
     companion object {
+        /**
+         * Combines this TV's follows with the Google Drive copy from another TV. Nothing either
+         * side followed is lost: the result is both lists together, minus what this TV took out
+         * since the last sync ([base] has it, [local] no longer does). Before this, the Drive copy
+         * replaced the whole thing, so a TV (or an older install) that never had your leagues
+         * wiped them here the next time the app started.
+         */
+        fun merged(base: SportsFollows?, local: SportsFollows, remote: SportsFollows): SportsFollows {
+            fun <T> keep(l: List<T>, r: List<T>, b: List<T>?, id: (T) -> Any): List<T> {
+                val dropped = if (b == null) emptySet() else b.map(id).toSet() - l.map(id).toSet()
+                return (l + r).distinctBy(id).filter { id(it) !in dropped }
+            }
+            val teams = keep(local.teams, remote.teams, base?.teams) { it.key }
+            val pins = keep(local.pins, remote.pins, base?.pins) { it }
+            val words = keep(local.words, remote.words, base?.words) { it.lowercase() }
+            val reminders = keep(local.reminders, remote.reminders, base?.reminders) { it.eventId }
+            val leagueDrop = if (base == null) emptySet() else base.leagues - local.leagues
+            return SportsFollows(
+                teams = teams,
+                leagues = (local.leagues + remote.leagues) - leagueDrop,
+                words = words,
+                reminders = reminders,
+                setUp = local.setUp || remote.setUp,
+                pins = pins,
+                unpinned = (local.unpinned + remote.unpinned) - pins.toSet(),
+                order = local.order.ifEmpty { remote.order }
+            )
+        }
+
         fun fromJson(raw: String?): SportsFollows {
             if (raw.isNullOrBlank()) return SportsFollows()
             return runCatching {
@@ -342,7 +391,9 @@ data class SportsFollows(
                 }.orEmpty()
                 SportsFollows(
                     teams = teams,
-                    leagues = emptySet(),
+                    // Kept as saved: loading used to empty this list, so a followed league's games
+                    // never counted as yours and the Follow button never changed.
+                    leagues = o.optJSONArray("leagues").strings().toSet(),
                     words = o.optJSONArray("words").strings(),
                     reminders = reminders,
                     setUp = o.optBoolean("setUp", false),

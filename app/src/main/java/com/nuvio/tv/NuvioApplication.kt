@@ -83,11 +83,14 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("App code starts")
         SentryInitializer.start(this, sentrySettingsDataStore)
+        com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("Crash reporting ready")
         PluginRuntimeHooks.onApplicationCreate(this)
         androidTvChannelSyncService.start()
         serverUserStateProjection.start()
         serverMatcher.start()
+        com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("App services started")
         // Load locale synchronously so it's available before Activity.attachBaseContext.
         // SharedPreferences reads are fast (cached in memory after first access).
         val tag = getSharedPreferences("app_locale", Context.MODE_PRIVATE)

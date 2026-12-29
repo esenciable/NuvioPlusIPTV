@@ -1,4 +1,4 @@
-name: Build Nuvio + IPTV APK
+name: Build Nuvio Fusion APK
 
 # Push a tag like v1.0.0 (or run it by hand from the Actions tab) to build the APK.
 # Tagged builds are attached to a GitHub Release automatically.
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       test_build:
-        description: "Test build: installs next to your real app as \"Nuvio + IPTV Test\""
+        description: "Test build: installs next to your real app as \"Nuvio Fusion Test\""
         required: false
         type: boolean
         default: false
@@ -33,8 +33,8 @@ jobs:
 
       - name: Write app keys
         env:
-          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL }}
-          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY }}
+          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL || 'https://api.nuvio.tv' }}
+          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY || 'sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN' }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
@@ -110,7 +110,7 @@ jobs:
       - name: Name the test build
         if: ${{ inputs.test_build }}
         run: |
-          # "Nuvio + IPTV" -> "Nuvio + IPTV Test" in every language, so the two apps are easy to
+          # "Nuvio Fusion" -> "Nuvio Fusion Test" in every language, so the two apps are easy to
           # tell apart on the home screen.
           for f in app/src/full/res/values*/livetv_app_name.xml; do
             sed -i 's#>\([^<]*\)</string>#>\1 Test</string>#' "$f"
@@ -226,3 +226,19 @@ jobs:
         with:
           files: out/*.apk
           generate_release_notes: true
+
+      - name: Publish test release
+        # Google Drive needs a one-time connection (see the step above); this works regardless,
+        # so a test build is always reachable from a plain public download link.
+        if: ${{ inputs.test_build }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=$(ls out/Nuvio-IPTV-Test-*.apk | head -n 1)
+          tag="sports-test-$(date -u +%Y%m%d-%H%M)"
+          title="Sports test build ($(date -u +'%-d %b %H:%M') UTC)"
+          gh release create "$tag" "$apk" \
+            --repo "$GITHUB_REPOSITORY" --title "$title" --prerelease \
+            --notes "Automated test build from ${{ github.sha }} on \`${{ github.ref_name }}\`."
+          echo "::notice title=Published test release::$tag"

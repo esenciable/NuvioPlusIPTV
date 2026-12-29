@@ -38,6 +38,9 @@ class LiveTvPreferences @Inject constructor(
     @ApplicationContext context: Context,
     private val profileManager: com.nuvio.tv.core.profile.ProfileManager
 ) {
+    /** A separate local copy of what you follow in Sports (outside the data store, so sync and resets can't touch it). */
+    private val followsBackup = context.applicationContext.getSharedPreferences("sports_follows_backup", Context.MODE_PRIVATE)
+
     private val store: DataStore<Preferences> = PreferenceDataStoreFactory.create(
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
         produceFile = { context.preferencesDataStoreFile("live_tv") }
@@ -80,6 +83,7 @@ class LiveTvPreferences @Inject constructor(
         val epgRefresh = intPreferencesKey("epg_refresh_hours")
         val epgPast = intPreferencesKey("epg_past_hours")
         val epgFuture = intPreferencesKey("epg_future_days")
+        val autoGuides = booleanPreferencesKey("auto_country_guides")
         val clock24 = booleanPreferencesKey("clock_24h")
         val autoReconnect = booleanPreferencesKey("auto_reconnect")
         val autoBackupChannel = booleanPreferencesKey("auto_backup_channel")
@@ -125,6 +129,7 @@ class LiveTvPreferences @Inject constructor(
         val browseByChannelName = booleanPreferencesKey("browse_by_channel_name")
         val showPlaylistInInfo = booleanPreferencesKey("show_playlist_in_info")
         val showNowLine = booleanPreferencesKey("show_now_line")
+        val modernGuide = booleanPreferencesKey("modern_guide")
         val audioPassthrough = booleanPreferencesKey("audio_passthrough")
         val showPosters = booleanPreferencesKey("show_posters")
         val vodMergeDuplicates = booleanPreferencesKey("vod_merge_duplicates")
@@ -187,6 +192,7 @@ class LiveTvPreferences @Inject constructor(
         val epgOverrides = stringPreferencesKey("epg_overrides")
         /** Channel key → PictureShape name, for channels set away from Auto. */
         val pictureShapes = stringPreferencesKey("picture_shapes")
+        val sourceTrouble = stringPreferencesKey("source_trouble")
         /** Sports: settings and channel fixes (shared by every profile), as JSON. */
         val sports = stringPreferencesKey("sports")
         /** Sports: the teams, leagues and names you follow, and game reminders (per profile), as JSON. */
@@ -310,6 +316,7 @@ class LiveTvPreferences @Inject constructor(
             epgRefreshHours = p[Keys.epgRefresh] ?: d.epgRefreshHours,
             epgPastHours = p[Keys.epgPast] ?: d.epgPastHours,
             epgFutureDays = p[Keys.epgFuture] ?: d.epgFutureDays,
+            autoGuides = p[Keys.autoGuides] ?: d.autoGuides,
             use24HourClock = p[Keys.clock24] ?: d.use24HourClock,
             autoReconnect = p[Keys.autoReconnect] ?: d.autoReconnect,
             autoBackupChannel = p[Keys.autoBackupChannel] ?: d.autoBackupChannel,
@@ -353,6 +360,7 @@ class LiveTvPreferences @Inject constructor(
             browseByChannelName = p[Keys.browseByChannelName] ?: d.browseByChannelName,
             showPlaylistInInfo = p[Keys.showPlaylistInInfo] ?: d.showPlaylistInInfo,
             showNowLine = p[Keys.showNowLine] ?: d.showNowLine,
+            modernGuide = p[Keys.modernGuide] ?: d.modernGuide,
             audioPassthrough = p[Keys.audioPassthrough] ?: d.audioPassthrough,
             showPosters = p[Keys.showPosters] ?: d.showPosters,
             vodMergeDuplicates = p[Keys.vodMergeDuplicates] ?: d.vodMergeDuplicates,
@@ -497,6 +505,7 @@ class LiveTvPreferences @Inject constructor(
         p[Keys.epgRefresh] = s.epgRefreshHours
         p[Keys.epgPast] = s.epgPastHours
         p[Keys.epgFuture] = s.epgFutureDays
+        p[Keys.autoGuides] = s.autoGuides
         p[Keys.clock24] = s.use24HourClock
         p[Keys.autoReconnect] = s.autoReconnect
         p[Keys.autoBackupChannel] = s.autoBackupChannel
@@ -540,6 +549,7 @@ class LiveTvPreferences @Inject constructor(
         p[Keys.browseByChannelName] = s.browseByChannelName
         p[Keys.showPlaylistInInfo] = s.showPlaylistInInfo
         p[Keys.showNowLine] = s.showNowLine
+        p[Keys.modernGuide] = s.modernGuide
         p[Keys.audioPassthrough] = s.audioPassthrough
         p[Keys.showPosters] = s.showPosters
         p[Keys.vodMergeDuplicates] = s.vodMergeDuplicates
@@ -655,6 +665,17 @@ class LiveTvPreferences @Inject constructor(
     /** Picture shape chosen per channel (channels left on Auto aren't listed). */
     val pictureShapes: Flow<Map<String, String>> = store.data.map { decodeStringMap(it[Keys.pictureShapes]) }
 
+    /** Channels that stalled or wouldn't play lately ("channelKey|epochMs"); this device only. */
+    val sourceTrouble: Flow<List<String>> = store.data.map { decodeStringList(it[Keys.sourceTrouble]) }.distinctUntilChanged()
+
+    suspend fun recordTrouble(channelKey: String) {
+        store.edit { p ->
+            p[Keys.sourceTrouble] = encodeStringList(
+                SourceTrouble.add(decodeStringList(p[Keys.sourceTrouble]), channelKey, System.currentTimeMillis())
+            )
+        }
+    }
+
     // ---------- Sports ----------
     // Kept with Live TV's settings so Google Drive sync carries them to your other TVs too.
 
@@ -671,10 +692,35 @@ class LiveTvPreferences @Inject constructor(
     }
 
     suspend fun editSportsMine(transform: (String?) -> String) {
+        val id = currentProfile
+        var written: String? = null
         store.edit { p ->
-            val id = currentProfile
-            p[my(Keys.sportsMine, id)] = transform(profileView(p, id)[Keys.sportsMine])
+            val v = transform(profileView(p, id)[Keys.sportsMine])
+            p[my(Keys.sportsMine, id)] = v
+            written = v
         }
+        // Every change you make is also kept here, so a wipe you didn't make can be undone.
+        written?.let { followsBackup.edit().putString("mine_$id", it).apply() }
+    }
+
+    /**
+     * If what you follow reads back empty but your last saved copy isn't, puts the copy back.
+     * Returns what was restored (null when nothing needed restoring). Removing things yourself
+     * always saves the new, smaller copy, so this never undoes something you did.
+     */
+    suspend fun restoreSportsMineIfLost(): String? {
+        val id = currentProfile
+        val saved = followsBackup.getString("mine_$id", null) ?: return null
+        if (com.nuvio.tv.livetv.sports.SportsFollows.fromJson(saved).isEmpty) return null
+        var restored = false
+        store.edit { p ->
+            val now = profileView(p, id)[Keys.sportsMine]
+            if (com.nuvio.tv.livetv.sports.SportsFollows.fromJson(now).isEmpty) {
+                p[my(Keys.sportsMine, id)] = saved
+                restored = true
+            }
+        }
+        return if (restored) saved else null
     }
 
     suspend fun setPictureShape(key: String, shape: com.nuvio.tv.livetv.player.PictureShape) {
@@ -1042,7 +1088,8 @@ class LiveTvPreferences @Inject constructor(
             val localPlaylists = decodePlaylists(p[Keys.playlists]).associateBy { it.id }
             val localEpgs = decodeEpgs(p[Keys.epgs]).associateBy { it.id }
             // Remove synced keys the other TV doesn't have, then write everything it does.
-            p.asMap().keys.filter { it.name !in SYNC_EXCLUDED && !data.has(it.name) }.forEach {
+            // Your Sports follows are never removed this way: a copy without them isn't "you unfollowed everything".
+            p.asMap().keys.filter { it.name !in SYNC_EXCLUDED && !it.name.startsWith(Keys.sportsMine.name) && !data.has(it.name) }.forEach {
                 @Suppress("UNCHECKED_CAST")
                 p.remove(it as Preferences.Key<Any>)
             }
@@ -1188,7 +1235,7 @@ class LiveTvPreferences @Inject constructor(
     private companion object {
         const val EPG_SEP = "\u0001"
         /** Per-TV keys that Google Drive sync never copies. */
-        private val SYNC_EXCLUDED_BASE = setOf("last_channel", "previous_channel", "last_group", "recent", "on_demand_imports", "channel_quality", "developer_tools", "recording_storage")
+        private val SYNC_EXCLUDED_BASE = setOf("last_channel", "previous_channel", "last_group", "recent", "on_demand_imports", "source_trouble", "channel_quality", "developer_tools", "recording_storage")
         private val PROFILE_SUFFIX = Regex("""_p\d+$""")
         /** Also matches each profile's own copy ("recent_p2"). */
         val SYNC_EXCLUDED = object : AbstractSet<String>() {

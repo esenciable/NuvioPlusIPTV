@@ -548,6 +548,7 @@ class LiveTvPlaybackController @Inject constructor(
         archiveWallMapped = false
         if (currentChannel?.key != channel.key) {
             neverStartedCount = 0
+            midStreamStalls.clear()
             audioHandled = false
             audioPrefPending = true
             captionsHandled = false
@@ -599,6 +600,7 @@ class LiveTvPlaybackController @Inject constructor(
         reconnectJob?.cancel()
         stopReplayCache()
         currentChannel = channel
+        readySinceMs = 0L
         LiveWatching.sourceId = channel.sourceId
         currentUrl = url
         _state.value = LivePlaybackState(channelKey = channel.key, isBuffering = true, catchupTitle = catchupTitle)
@@ -744,6 +746,7 @@ class LiveTvPlaybackController @Inject constructor(
         _player?.stop()
         _player?.clearMediaItems()
         currentChannel = null
+        readySinceMs = 0L
         LiveWatching.sourceId = null
         currentUrl = null
         _state.value = LivePlaybackState()
@@ -820,6 +823,15 @@ class LiveTvPlaybackController @Inject constructor(
         }
         Log.w(TAG, "Stream stalled on ${ch.name}; reloading")
         if (!archive && awaitingFrame && ++neverStartedCount >= 2 && onLiveFailure?.invoke(ch.key) == true) return
+        // Stalling over and over mid-stream (a busy provider on a big night): reloading the same link
+        // doesn't help, so after a couple of stalls in a few minutes move to another source.
+        if (!archive) {
+            midStreamStalls += now
+            if (com.nuvio.tv.livetv.data.SourceTrouble.shouldSwitch(midStreamStalls, now) && onLiveFailure?.invoke(ch.key) == true) {
+                midStreamStalls.clear()
+                return
+            }
+        }
         com.nuvio.tv.livetv.model.LiveTvLoadReport.add(
             "Channel ${ch.name} " + (if (awaitingFrame) "never started (nothing came in for ${STALL_MS / 1000}s)" else "stalled") +
                 "; reloading · ${redact(currentUrl ?: ch.url)}"
@@ -1177,6 +1189,7 @@ class LiveTvPlaybackController @Inject constructor(
             .apply {
                 playWhenReady = true
                 addListener(listener)
+                registerMemoryNotes()
                 // Choppy video ("slide show"): how many frames the box couldn't show in time,
                 // in the start-up report, so we can see when it starts and what was going on.
                 setVideoFrameMetadataListener(frameListener)
@@ -1201,6 +1214,54 @@ class LiveTvPlaybackController @Inject constructor(
                     }
                 })
             }
+    }
+
+    // ---------------------------------------------------------------- low-memory notes
+
+    private var lastMemoryLevel = -1
+    private var lastMemoryAtMs = 0L
+    private var memoryNotesOn = false
+
+    /** Record-only: Android's "give memory back" warnings go in the start-up report. Changes nothing. */
+    private val memoryCallbacks = object : android.content.ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) = noteLowMemory(level)
+        override fun onLowMemory() = noteLowMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+    }
+
+    private fun registerMemoryNotes() {
+        if (memoryNotesOn) return
+        runCatching { context.applicationContext.registerComponentCallbacks(memoryCallbacks) }
+            .onSuccess { memoryNotesOn = true }
+    }
+
+    private fun unregisterMemoryNotes() {
+        if (!memoryNotesOn) return
+        runCatching { context.applicationContext.unregisterComponentCallbacks(memoryCallbacks) }
+        memoryNotesOn = false
+    }
+
+    private fun noteLowMemory(level: Int) {
+        runCatching {
+            if (!LowMemoryNote.worthNoting(level)) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (LowMemoryNote.isRepeat(level, lastMemoryLevel, now, lastMemoryAtMs)) return
+            lastMemoryLevel = level
+            lastMemoryAtMs = now
+            val rt = Runtime.getRuntime()
+            val buffered = _player?.takeIf { it.playbackState != Player.STATE_IDLE }
+                ?.let { it.totalBufferedDuration / 1000 }
+            com.nuvio.tv.livetv.model.LiveTvLoadReport.add(
+                LowMemoryNote.describe(
+                    level = level,
+                    bufferCapMb = playerBufferBytes() shr 20,
+                    bufferedSeconds = buffered,
+                    usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024),
+                    maxMb = rt.maxMemory() / (1024 * 1024),
+                    channel = currentChannel?.name
+                )
+            )
+        }
     }
 
     // ---------------------------------------------------------------- picture watchdog
@@ -1340,8 +1401,22 @@ class LiveTvPlaybackController @Inject constructor(
                 recordingPlaybackEnded()
                 return
             }
+            if (playbackState == Player.STATE_READY && readySinceMs == 0L) {
+                readySinceMs = android.os.SystemClock.elapsedRealtime()
+            }
             if (playbackState == Player.STATE_ENDED && _state.value.catchupTitle == null) {
                 // A live stream should never end; treat it as a dropped connection.
+                runCatching {
+                    val ran = if (readySinceMs == 0L) null
+                    else (android.os.SystemClock.elapsedRealtime() - readySinceMs) / 1000
+                    readySinceMs = 0L
+                    val ahead = _player?.let { it.totalBufferedDuration / 1000 }
+                    com.nuvio.tv.livetv.model.LiveTvLoadReport.add(
+                        "Stream ended on ${currentChannel?.name}: " +
+                            (ran?.let { "played ${it}s since it last started" } ?: "it never got going") +
+                            (ahead?.let { ", ${it}s buffered ahead" } ?: "")
+                    )
+                }
                 scheduleReconnect("Stream ended")
             }
         }
@@ -1535,12 +1610,8 @@ class LiveTvPlaybackController @Inject constructor(
         return error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED
     }
 
-    /** A link for the start-up report, with the username and password hidden. */
-    private fun redact(url: String): String =
-        url.replace(Regex("""(/(?:timeshift|live|movie|series)/)[^/]+/[^/]+/"""), "$1***/***/")
-            .replace(Regex("""(username|password)=[^&]*"""), "$1=***")
-            // Xtream links without "/live": http://host:port/user/pass/123.ts
-            .replace(Regex("""^(https?://[^/]+)/(?!\*\*\*)[^/]+/[^/]+/(\d+(?:\.[A-Za-z0-9]+)?(?:\?.*)?)$"""), "$1/***/***/$2")
+    /** A link for the start-up report, with the account details hidden. */
+    private fun redact(url: String): String = ReportLinks.hide(url)
 
     /**
      * A live channel failed twice in a row (or never started): Live TV may switch to a backup
@@ -1549,6 +1620,10 @@ class LiveTvPlaybackController @Inject constructor(
     var onLiveFailure: ((channelKey: String) -> Boolean)? = null
     /** Times the channel playing sat loading with nothing coming in. */
     private var neverStartedCount = 0
+    /** Clock times of this channel's stalls while it was playing (see [checkStall]). */
+    private val midStreamStalls = ArrayList<Long>()
+    /** Clock time (ms) the current stream last became ready; 0 when it isn't playing. */
+    private var readySinceMs = 0L
 
     private fun scheduleReconnect(reason: String, error: PlaybackException? = null) {
         val attempt = _state.value.reconnectAttempt + 1
@@ -1572,10 +1647,23 @@ class LiveTvPlaybackController @Inject constructor(
             val key = currentChannel?.key
             if (key != null && onLiveFailure?.invoke(key) == true) return
         }
+        // Dropping, reconnecting fine, and dropping again (the counter above starts over each time it
+        // plays) used to never switch. Two drops in three minutes now count like two stalls.
+        if (_state.value.catchupTitle == null && attempt == 1) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            midStreamStalls += now
+            if (com.nuvio.tv.livetv.data.SourceTrouble.shouldSwitch(midStreamStalls, now)) {
+                val key = currentChannel?.key
+                if (key != null && onLiveFailure?.invoke(key) == true) {
+                    midStreamStalls.clear()
+                    return
+                }
+            }
+        }
         if (!autoReconnect || attempt > MAX_RECONNECTS) return
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            delay((attempt * 2_000L).coerceAtMost(10_000L))
+            delay(if (attempt == 1) 1_000L else (attempt * 2_000L).coerceAtMost(10_000L))
             val ch = currentChannel ?: return@launch
             val url = currentUrl ?: return@launch
             val p = _player ?: return@launch
@@ -1751,10 +1839,12 @@ class LiveTvPlaybackController @Inject constructor(
         reconnectJob?.cancel()
         stallJob?.cancel()
         stallJob = null
+        unregisterMemoryNotes()
         _player?.removeListener(listener)
         _player?.release()
         _player = null
         currentChannel = null
+        readySinceMs = 0L
         LiveWatching.sourceId = null
         currentUrl = null
         _state.value = LivePlaybackState()

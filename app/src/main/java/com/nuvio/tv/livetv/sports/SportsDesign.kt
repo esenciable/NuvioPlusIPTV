@@ -86,6 +86,16 @@ internal object SportsLook {
     val Live = Color(0xFFE53935)
     val Flash = Color(0xFFFFD54A)
     val Ink = Color(0xFF0B0C10)
+
+    // Top-bar tab accents: a little colour per tab (My Sports, Competitions, League Networks,
+    // Tables) instead of one flat grey row. Live now keeps [Live]; All Events stays neutral.
+    val MineGold = Color(0xFFE8B84B)
+    val CompsTeal = Color(0xFF4FD1C5)
+    val NetsBlue = Color(0xFF5B9DF2)
+    val TablesViolet = Color(0xFFB08AE8)
+    val SoonOrange = Color(0xFFF59E5B)
+    val FightPink = Color(0xFFF2709C)
+    val AllGreen = Color(0xFF7BD88F)
     val Shape = RoundedCornerShape(14.dp)
     val SmallShape = RoundedCornerShape(10.dp)
 
@@ -356,10 +366,16 @@ internal fun GameCard(
     use24h: Boolean,
     hideScores: Boolean,
     playing: Boolean,
+    channel: String?,
+    classic: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    if (!classic) {
+        TimeBlockCard(ev, follows, now, use24h, hideScores, playing, channel, modifier, onClick, onLongClick)
+        return
+    }
     var focused by remember { mutableStateOf(false) }
     val accent = NuvioTheme.colors.Secondary
     val league = SportsCatalog.league(ev.leagueId)
@@ -619,7 +635,7 @@ internal fun DayTab(text: String, selected: Boolean, modifier: Modifier = Modifi
  * to the icon ([withLabel]); a sport is just its symbol. The one switched on is filled white.
  */
 @Composable
-internal fun FilterIcon(icon: String, label: String, selected: Boolean, modifier: Modifier = Modifier, iconColor: Color? = null, withLabel: Boolean = false, onClick: () -> Unit) {
+internal fun FilterIcon(icon: String, label: String, selected: Boolean, modifier: Modifier = Modifier, iconColor: Color? = null, withLabel: Boolean = false, image: androidx.compose.ui.graphics.vector.ImageVector? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(50)
     Row(
@@ -641,23 +657,45 @@ internal fun FilterIcon(icon: String, label: String, selected: Boolean, modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        LiveText(icon, color = iconColor ?: if (selected) SportsLook.Ink else Color(0xFFD7DAE3), size = 14.sp, weight = FontWeight.Bold)
+        // Calm tabs: a white pill for the picked one, grey names, and only a softened touch of
+        // each tab's colour on its icon (Live keeps its red, as it means something).
+        val tint = when {
+            selected -> SportsLook.Ink
+            iconColor == null -> Color(0xFFD7DAE3)
+            iconColor == SportsLook.Live -> iconColor
+            else -> androidx.compose.ui.graphics.lerp(iconColor, Color(0xFFC5C9D6), 0.45f)
+        }
+        if (image != null) androidx.tv.material3.Icon(image, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        else LiveText(icon, color = tint, size = 14.sp, weight = FontWeight.Bold)
         if (withLabel) {
             Spacer(Modifier.width(6.dp))
-            LiveText(label, color = if (selected) SportsLook.Ink else Color.White, size = 12.sp, weight = FontWeight.ExtraBold)
+            LiveText(label, color = if (selected) SportsLook.Ink else Color(0xFFC5C9D6), size = 12.sp, weight = FontWeight.ExtraBold)
         }
+    }
+}
+
+/** The page's name beside the tabs, on a band of the tabs' own colours. */
+@Composable
+internal fun SportsCentreBrand() {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.horizontalGradient(listOf(SportsLook.MineGold, SportsLook.CompsTeal, SportsLook.NetsBlue, SportsLook.TablesViolet)))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        LiveText("SPORTS CENTRE", color = SportsLook.Ink, size = 18.sp, weight = FontWeight.Black)
     }
 }
 
 /** A section's heading: "● LIVE NOW", "COMING UP", with the count on the right. */
 @Composable
-internal fun SectionHeader(title: String, live: Boolean = false, count: Int? = null, modifier: Modifier = Modifier) {
+internal fun SectionHeader(title: String, live: Boolean = false, count: Int? = null, modifier: Modifier = Modifier, color: Color? = null) {
     Row(modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (live) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(SportsLook.Live))
             Spacer(Modifier.width(7.dp))
         }
-        LiveText(title, color = if (live) Color.White else Color(0xFFC9CCD6), size = 11.sp, weight = FontWeight.Black)
+        LiveText(title, color = color ?: if (live) Color.White else Color(0xFFC9CCD6), size = 11.sp, weight = FontWeight.Black)
         Spacer(Modifier.weight(1f))
         count?.let { LiveText(if (it == 1) "1 game" else "$it games", color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Bold) }
     }
@@ -771,7 +809,7 @@ internal fun GameHeaderBands(ev: SportsEvent, hideScores: Boolean) {
 
 /**
  * A channel on the game page: its logo, name and what's on, a tag saying how sure we are
- * (SHOWING IT, or MAYBE with the reason when highlighted), the picture quality, and the show's
+ * (CONFIRMED or POSSIBLE, with the reason underneath), the picture quality, and the show's
  * progress along the bottom.
  */
 @Composable
@@ -784,6 +822,10 @@ internal fun SportsChannelRow(
     /** The event's start: a channel airing it at another time shows its own time. */
     eventStartMs: Long? = null,
     use24h: Boolean = false,
+    /** Its link didn't answer when checked (still listed: it may work). */
+    dead: Boolean = false,
+    /** The size and frame rate the stream itself states ("1080p · 50fps"), once its link was looked at. */
+    stated: String? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -821,9 +863,13 @@ internal fun SportsChannelRow(
                     }
                 }
                 val line = when {
-                    focused && !m.sure -> "Guess: ${m.how}"
                     finished -> if (m.catchup) "Replay from the start" else "No replay on this channel"
-                    else -> m.program?.title?.takeIf { it != m.channel.name } ?: m.channel.group
+                    // Always say why this channel is listed, then what's on it (or its group).
+                    else -> listOfNotNull(
+                        m.how,
+                        (m.program?.title?.takeIf { it != m.channel.name && !m.how.contains(it) }
+                            ?: m.channel.group.takeIf { m.program == null && it.isNotBlank() })
+                    ).joinToString(" · ")
                 }.let { base ->
                     val p = m.program
                     if (p != null && eventStartMs != null && kotlin.math.abs(p.startMs - eventStartMs) > 20 * 60_000L)
@@ -832,14 +878,20 @@ internal fun SportsChannelRow(
                 LiveText(line, color = sub, size = 10.sp, maxLines = 1)
             }
             Spacer(Modifier.width(8.dp))
+            if (dead && !playing) {
+                SportsBadge("NO RESPONSE", Color(0xFF5A1D1D), Color(0xFFFFB4B4))
+                Spacer(Modifier.width(6.dp))
+            }
             when {
                 playing -> SportsBadge("▶ PLAYING", accent, NuvioTheme.colors.OnSecondary)
-                m.sure -> SportsBadge("SHOWING IT", if (focused) SportsLook.Ink else accent, if (focused) Color.White else NuvioTheme.colors.OnSecondary)
-                else -> LiveText(
-                    "MAYBE",
-                    modifier = Modifier.border(1.dp, if (focused) Color(0xFF999999) else Color.White.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                        .padding(horizontal = 7.dp, vertical = 1.dp),
-                    color = if (focused) Color(0xFF555555) else Color(0xFFC9CCD6), size = 9.sp, weight = FontWeight.Black
+                m.sure -> SportsBadge("CONFIRMED", if (focused) SportsLook.Ink else Color.White, if (focused) Color.White else Color.Black)
+                else -> SportsBadge("POSSIBLE", Color(0xFF4A3B12), Color(0xFFFFD978))
+            }
+            stated?.let { s ->
+                Spacer(Modifier.width(6.dp))
+                LiveText(
+                    "✓ $s",
+                    color = if (focused) Color(0xFF1B6B3A) else Color(0xFF8FE3AE), size = 9.sp, weight = FontWeight.Black
                 )
             }
             m.quality?.let { q ->

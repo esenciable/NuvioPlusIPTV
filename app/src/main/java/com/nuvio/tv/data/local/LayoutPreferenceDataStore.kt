@@ -18,6 +18,7 @@ import com.nuvio.tv.core.sync.homeCollectionKey
 import com.nuvio.tv.core.sync.withLocalServerKeys
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.domain.model.Addon
+import com.nuvio.tv.domain.model.CalendarViewMode
 import com.nuvio.tv.domain.model.CardDepthStyle
 import com.nuvio.tv.domain.model.CardDepthSurface
 import com.nuvio.tv.domain.model.Collection
@@ -81,6 +82,8 @@ class LayoutPreferenceDataStore @Inject constructor(
     private val modernSidebarBlurEnabledKey = booleanPreferencesKey("modern_sidebar_blur_enabled")
     private val modernLandscapePostersEnabledKey = booleanPreferencesKey("modern_landscape_posters_enabled")
     private val heroSectionEnabledKey = booleanPreferencesKey("hero_section_enabled")
+    private val calendarViewModeKey = stringPreferencesKey("calendar_view_mode")
+    private val hideCalendarKey = booleanPreferencesKey("hide_calendar")
     private val posterLabelsEnabledKey = booleanPreferencesKey("poster_labels_enabled")
     private val catalogAddonNameEnabledKey = booleanPreferencesKey("catalog_addon_name_enabled")
     private val catalogTypeSuffixEnabledKey = booleanPreferencesKey("catalog_type_suffix_enabled")
@@ -243,6 +246,17 @@ class LayoutPreferenceDataStore @Inject constructor(
 
     val modernHeroFullScreenBackdropEnabled: Flow<Boolean> = profileFlow { prefs ->
         prefs[modernHeroFullScreenBackdropKey] ?: false
+    }
+
+    val calendarViewMode: Flow<CalendarViewMode> = profileFlow { prefs ->
+        prefs[calendarViewModeKey]
+            ?.let { stored -> CalendarViewMode.entries.firstOrNull { it.name == stored } }
+            ?: CalendarViewMode.AGENDA
+    }
+
+    /** Fusion: the Calendar sidebar entry is hidden until the user turns it on. */
+    val hideCalendar: Flow<Boolean> = profileFlow { prefs ->
+        prefs[hideCalendarKey] ?: true
     }
 
     val heroSectionEnabled: Flow<Boolean> = profileFlow { prefs ->
@@ -582,6 +596,18 @@ class LayoutPreferenceDataStore @Inject constructor(
     suspend fun setModernHeroFullScreenBackdropEnabled(enabled: Boolean) {
         store().edit { prefs ->
             prefs[modernHeroFullScreenBackdropKey] = enabled
+        }
+    }
+
+    suspend fun setCalendarViewMode(mode: CalendarViewMode) {
+        store().edit { prefs ->
+            prefs[calendarViewModeKey] = mode.name
+        }
+    }
+
+    suspend fun setHideCalendar(hidden: Boolean) {
+        store().edit { prefs ->
+            prefs[hideCalendarKey] = hidden
         }
     }
 

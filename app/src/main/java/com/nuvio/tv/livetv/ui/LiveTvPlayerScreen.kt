@@ -84,7 +84,8 @@ fun LiveTvPlayerScreen(
      * picture never has to move to another view). This screen then only draws the controls.
      */
     embedded: Boolean = false,
-    viewModel: LiveTvViewModel = hiltViewModel()
+    viewModel: LiveTvViewModel = hiltViewModel(),
+    onOpenMultiview: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -901,6 +902,16 @@ fun LiveTvPlayerScreen(
         PlayerDialog.OPTIONS -> current?.let { ch ->
             PlayerOptionsDialog(
                 channel = ch,
+                onOpenMultiview = {
+                    dialog = PlayerDialog.NONE
+                    com.nuvio.tv.livetv.multiview.MultiviewQueue.add(ch.key)
+                    onOpenMultiview()
+                },
+                onAddToMultiview = {
+                    dialog = PlayerDialog.NONE
+                    com.nuvio.tv.livetv.multiview.MultiviewQueue.addAndAnnounce(ch.key)
+                    scope.launch { delay(60); runCatching { rootFocus.requestFocus() } }
+                },
                 isFavorite = ch.key in user.favorites,
                 aspectLabel = context.getString(aspectModeOf(settings.aspectMode).labelResId),
                 shapeLabel = viewModel.pictureShapeOf(ch.key).label,
@@ -1131,7 +1142,9 @@ private fun PlayerOptionsDialog(
     onFind: (String) -> Unit,
     onStreamInfo: () -> Unit,
     sleepLabel: String,
-    onSleep: () -> Unit
+    onSleep: () -> Unit,
+    onOpenMultiview: () -> Unit,
+    onAddToMultiview: () -> Unit
 ) {
     val first = remember { FocusRequester() }
     LiveDialog(onDismiss = onDismiss, width = 440.dp) {
@@ -1142,11 +1155,13 @@ private fun PlayerOptionsDialog(
             modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (archive) MenuItem("Back to live", Modifier.focusRequester(first), onBackToLive)
-            if (canRestart) MenuItem("Watch from the beginning", Modifier.focusRequester(first), onRestart)
+            MenuItem("Open Multiview", Modifier.focusRequester(first), onOpenMultiview)
+            MenuItem("Add to Multiview", onClick = onAddToMultiview)
+            if (archive) MenuItem("Back to live", onClick = onBackToLive)
+            if (canRestart) MenuItem("Watch from the beginning", onClick = onRestart)
             // Record the show on now (not while watching a catch-up replay).
             if (!archive) MenuItem(if (recording) "Stop recording" else "Record this show", onClick = onRecord)
-            MenuItem("Audio track", if (archive || canRestart) Modifier else Modifier.focusRequester(first), onAudio)
+            MenuItem("Audio track", onClick = onAudio)
             currentTitle?.let { t -> MenuItem("Find & stream \"$t\" in Nuvio", onClick = { onFind(t) }) }
             MenuItem("Subtitles", onClick = onSubtitles)
             MenuItem("Screen size: $aspectLabel", onClick = onAspect)

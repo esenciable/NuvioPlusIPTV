@@ -8,6 +8,14 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+internal fun formatEpisodeAirDateLabel(releaseDate: LocalDate): String {
+    val todayLocal = LocalDate.now(ZoneId.systemDefault())
+    val locale = java.util.Locale.getDefault()
+    val skeleton = if (releaseDate.year == todayLocal.year) "dMMM" else "dMMMy"
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
+    return java.time.format.DateTimeFormatter.ofPattern(pattern, locale).format(releaseDate)
+}
+
 internal fun parseEpisodeReleaseDate(raw: String?): LocalDate? {
     return parseEpisodeReleaseLocalDate(raw)
 }

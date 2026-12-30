@@ -229,6 +229,8 @@ data class LiveTvSettings(
     val epgRefreshHours: Int = 12,
     val epgPastHours: Int = 24,
     val epgFutureDays: Int = 3,
+    /** Fetch free guides for the countries named in your channels (see AutoGuides). */
+    val autoGuides: Boolean = true,
     val use24HourClock: Boolean = false,
     val autoReconnect: Boolean = true,
     /** A channel that won't play: switch to another channel by the same name (from another group or playlist). */
@@ -313,6 +315,8 @@ data class LiveTvSettings(
     val showPlaylistInInfo: Boolean = true,
     /** The vertical line marking the current time in the guide. */
     val showNowLine: Boolean = true,
+    /** The softer, rounder guide look (cells without outlines, a lifted highlight). Off: the classic look. */
+    val modernGuide: Boolean = true,
     /** Send Dolby / DTS audio untouched to the TV or speaker (off: the app decodes it). */
     val audioPassthrough: Boolean = true,
     /** Show posters for what's on; off: just the channel logo (no poster lookups at all). */
@@ -596,6 +600,20 @@ object LiveTvLoadReport {
     fun add(text: String) {
         val t = (System.currentTimeMillis() - startedAt) / 100 / 10.0
         lines.value = (lines.value + "+${t}s  $text").takeLast(80)
+    }
+
+    private val marked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * A start-up milestone, as seconds since the app's process started (not since this report
+     * began), written once per name: "Start-up: Profile picker shown at 9.4s after launch". Read
+     * together they show which stage of a slow launch took the time.
+     */
+    fun mark(name: String) {
+        if (!marked.add(name)) return
+        val ms = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        val s = String.format(java.util.Locale.US, "%.1f", ms.coerceAtLeast(0L) / 1000.0)
+        add("Start-up: $name at ${s}s after launch")
     }
 }
 

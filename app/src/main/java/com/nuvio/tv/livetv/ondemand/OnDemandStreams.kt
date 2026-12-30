@@ -72,7 +72,8 @@ object OnDemandStreams {
         season: Int?,
         episode: Int?,
         title: String,
-        year: String?
+        year: String?,
+        episodeTitle: String? = null
     ): Flow<NetworkResult<List<AddonStreams>>> {
         val entry = runCatching {
             EntryPointAccessors.fromApplication(context.applicationContext, OnDemandEntryPoint::class.java)
@@ -82,7 +83,7 @@ object OnDemandStreams {
         val onDemand = flow {
             emit(emptyList<Stream>() to "LAST")
             val position = runCatching { entry.liveTvPreferences().settings.first().onDemandStreamsPosition }.getOrDefault("LAST")
-            val found = runCatching { lookup(entry, type, videoId, season, episode, title, year) }.getOrDefault(emptyList())
+            val found = runCatching { lookup(entry, type, videoId, season, episode, title, year, episodeTitle) }.getOrDefault(emptyList())
             if (found.isNotEmpty()) emit(found to position)
         }
         return combine(source, onDemand) { result, (extra, position) ->
@@ -104,7 +105,8 @@ object OnDemandStreams {
         season: Int?,
         episode: Int?,
         title: String,
-        year: String?
+        year: String?,
+        episodeTitle: String? = null
     ): List<Stream> {
         val show = runCatching { entry.liveTvPreferences().settings.first().onDemandInStreams }.getOrDefault(true)
         if (!show) return emptyList()
@@ -119,7 +121,7 @@ object OnDemandStreams {
             }.getOrNull()
             else -> null
         }
-        val sources = repo.sourcesFor(type, tmdbId, title, year?.take(4)?.toIntOrNull(), season, episode)
+        val sources = repo.sourcesFor(type, tmdbId, title, year?.take(4)?.toIntOrNull(), season, episode, episodeTitle)
         return sources.map { s ->
             val t = s.tech
             val quality = t?.quality

@@ -781,7 +781,8 @@ class StreamScreenViewModel @Inject constructor(
                     season = season,
                     episode = episode,
                     title = contentName ?: title,
-                    year = year
+                    year = year,
+                    episodeTitle = episodeName
                 ).collect { result ->
                     when (result) {
                         is NetworkResult.Success -> {

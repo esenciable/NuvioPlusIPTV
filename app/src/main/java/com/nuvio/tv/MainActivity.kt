@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
@@ -411,6 +412,7 @@ open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("Screen created")
         // Live TV fork: start reading the saved channel list and guide as the app opens (before
         // any screen, even the profile picker), so Live TV is ready when you get to it.
         lifecycleScope.launch { runCatching { com.nuvio.tv.livetv.startup.LiveTvPreload.start(this@MainActivity) } }
@@ -444,6 +446,7 @@ open class MainActivity : ComponentActivity() {
         captureDeepLinkIntent(intent)
 
         setContent {
+            LaunchedEffect(Unit) { com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("First frame drawn") }
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
             var startupSession by remember { mutableIntStateOf(0) }
             // Triggered immediately on profile click (before system confirms selection).
@@ -653,6 +656,9 @@ open class MainActivity : ComponentActivity() {
                 }.collectAsState(initial = null)
             }
             val discoverLocation = mainUiPrefs.discoverLocation
+            // Fusion: the Calendar page is off until the user turns it on in Settings > Layout.
+            val hideCalendar by remember { layoutPreferenceDataStore.hideCalendar }
+                .collectAsState(initial = true)
 
             NuvioTheme(
                 appTheme = mainUiPrefs.theme,
@@ -841,6 +847,7 @@ open class MainActivity : ComponentActivity() {
 
                     if (shouldShowProfileSelection) {
                         startupDestination = if (splashTriggered) StartupDestination.Loading else StartupDestination.ProfileSelection
+                        LaunchedEffect(Unit) { com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("Profile picker shown") }
                         ProfileSelectionScreen(
                             onProfileClicked = {
                                 splashTriggered = true
@@ -1082,6 +1089,15 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(hideCalendar, currentRoute) {
+                        if (hideCalendar && currentRoute == Screen.Calendar.route) {
+                            navController.navigate(Screen.Home.route) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+
                     LaunchedEffect(discoverLocation, currentRoute) {
                         if (discoverLocation == null) return@LaunchedEffect
                         val onDiscoverRoute = currentRoute == Screen.Discover.route ||
@@ -1119,7 +1135,7 @@ open class MainActivity : ComponentActivity() {
                     // so the menus' wiring is unchanged; nothing opens a sub-list any more.)
                     var liveTvGroupOpen by remember { mutableStateOf(false) }
                     var sidebarOpenNow by remember { mutableStateOf(false) }
-                    val rootRoutes = remember(discoverLocation, liveTvInSidebar, onDemandInSidebar) {
+                    val rootRoutes = remember(discoverLocation, liveTvInSidebar, onDemandInSidebar, hideCalendar) {
                         buildSet {
                             add(Screen.Home.route)
                             if (liveTvInSidebar) add(Screen.LiveTv.route)
@@ -1131,6 +1147,7 @@ open class MainActivity : ComponentActivity() {
                             add(Screen.Sports.route)
                             add(Screen.Search.route)
                             add(Screen.Library.route)
+                            if (!hideCalendar) add(Screen.Calendar.route)
                             add(Screen.Settings.route)
                             if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                 add(Screen.Discover.route)
@@ -1142,6 +1159,7 @@ open class MainActivity : ComponentActivity() {
                     val strNavDiscover = stringResource(R.string.nav_discover)
                     val strNavSearch = stringResource(R.string.nav_search)
                     val strNavLibrary = stringResource(R.string.nav_library)
+                    val strNavCalendar = stringResource(R.string.nav_calendar)
                     val strNavSettings = stringResource(R.string.nav_settings)
                     // Live TV fork: every page in one menu, in three parts: Nuvio's pages, then the
                     // Live TV pages after a thin line, then Settings at the bottom.
@@ -1150,6 +1168,8 @@ open class MainActivity : ComponentActivity() {
                         strNavDiscover,
                         strNavSearch,
                         strNavLibrary,
+                        strNavCalendar,
+                        hideCalendar,
                         strNavSettings,
                         discoverLocation,
                         liveTvInSidebar,
@@ -1189,12 +1209,21 @@ open class MainActivity : ComponentActivity() {
                                     iconRes = R.raw.sidebar_library
                                 )
                             )
+                            if (!hideCalendar) {
+                                add(
+                                    DrawerItem(
+                                        route = Screen.Calendar.route,
+                                        label = strNavCalendar,
+                                        icon = Icons.Default.CalendarMonth
+                                    )
+                                )
+                            }
                             val liveTvPages = buildList {
                                 if (liveTvInSidebar) {
                                     add(DrawerItem(route = Screen.LiveTv.route, label = "Live TV", icon = Icons.Default.LiveTv))
                                 }
                                 if (sportsInSidebar) {
-                                    add(DrawerItem(route = Screen.Sports.route, label = "Sports", icon = Icons.Default.EmojiEvents))
+                                    add(DrawerItem(route = Screen.Sports.route, label = "Sports Centre", icon = Icons.Default.EmojiEvents))
                                 }
                                 if (onDemandInSidebar) {
                                     add(DrawerItem(route = Screen.OnDemand.route, label = "On Demand", icon = Icons.Default.VideoLibrary))
@@ -1373,6 +1402,7 @@ open class MainActivity : ComponentActivity() {
                     LaunchedEffect(startupDestination, startupLoadingState) {
                         if (startupDestination == StartupDestination.Content) {
                             startupLoadingState.complete = true
+                            com.nuvio.tv.livetv.model.LiveTvLoadReport.mark("Home ready")
                         }
                     }
                     val showSplash = shouldShowStartupSplash(
@@ -1948,8 +1978,11 @@ private fun LegacySidebarButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val itemShape = NuvioTheme.shapes.navItem
+    val calm = isMenuEntry(iconRes, icon)
     val backgroundColor by animateColorAsState(
         targetValue = when {
+            calm && isFocused -> MenuFocus
+            calm && expanded && selected -> Color.White.copy(alpha = 0.08f)
             isFocused -> NuvioTheme.colors.FocusBackground
             expanded && selected -> NuvioTheme.colors.Secondary
             else -> Color.Transparent
@@ -1958,6 +1991,9 @@ private fun LegacySidebarButton(
     )
     val contentColor by animateColorAsState(
         targetValue = when {
+            calm && isFocused -> MenuFocusInk
+            calm && selected -> MenuCurrent
+            calm -> MenuIdle
             isFocused -> NuvioTheme.colors.TextPrimary
             expanded && selected -> NuvioTheme.colors.OnSecondary
             else -> NuvioTheme.colors.TextSecondary
@@ -1966,6 +2002,9 @@ private fun LegacySidebarButton(
     )
     val iconTint by animateColorAsState(
         targetValue = when {
+            calm && isFocused -> MenuFocusInk
+            calm && selected -> MenuCurrent
+            calm -> MenuIdle
             isFocused -> NuvioTheme.colors.TextPrimary
             expanded && selected -> NuvioTheme.colors.OnSecondary
             selected -> NuvioTheme.colors.Secondary
@@ -1974,7 +2013,7 @@ private fun LegacySidebarButton(
         },
         label = "legacySidebarItemIconTint"
     )
-    val selectedCollapsedIconBrush = if (selected && !expanded) {
+    val selectedCollapsedIconBrush = if (selected && !expanded && !calm) {
         NuvioTheme.palette.accentBrush()
     } else {
         null
@@ -2004,7 +2043,10 @@ private fun LegacySidebarButton(
         border = CardDefaults.border(
             border = androidx.tv.material3.Border.None,
             focusedBorder = androidx.tv.material3.Border(
-                border = androidx.compose.foundation.BorderStroke(NuvioStrokes.tokens.thin, Color.Transparent),
+                border = androidx.compose.foundation.BorderStroke(
+                    NuvioStrokes.tokens.thin,
+                    Color.Transparent
+                ),
                 shape = itemShape
             )
         ),
@@ -2014,6 +2056,7 @@ private fun LegacySidebarButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .currentPageBar(calm && selected)
                 .semantics {
                     contentDescription = label
                     role = Role.Tab

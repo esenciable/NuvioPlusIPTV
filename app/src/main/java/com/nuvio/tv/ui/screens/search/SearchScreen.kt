@@ -140,6 +140,8 @@ fun SearchScreen(
     onNavigateToSeeAll: (catalogId: String, addonId: String, type: String) -> Unit = { _, _, _ -> },
     onOpenDiscover: () -> Unit = {},
     onOpenLiveTv: () -> Unit = {},
+    // Live TV fork: the Sports screen (a game picked in the Sports row).
+    onOpenSports: () -> Unit = {},
     // Live TV fork: your provider's On Demand titles (the On Demand row).
     onOpenOnDemand: (itemId: String, itemType: String, addonBaseUrl: String?, onDemandUid: String) -> Unit = { _, _, _, _ -> },
     onPlayOnDemand: (url: String, title: String, type: String, poster: String?) -> Unit = { _, _, _, _ -> }
@@ -341,8 +343,22 @@ fun SearchScreen(
     val onDemandRowFocusRequester = remember { FocusRequester() }
     val hasOnDemandResults = trimmedSubmittedQuery.length >= MIN_SEARCH_QUERY_LENGTH && onDemandResults.items.isNotEmpty()
     // The first of the fork's rows (above the addon rows): where Down from the field goes.
-    val hasForkResults = hasLiveTvResults || hasOnDemandResults
-    val forkEntryFocusRequester = if (hasLiveTvResults) liveTvRowFocusRequester else onDemandRowFocusRequester
+    // Live TV fork: live, upcoming and latest games for the team or league typed.
+    val sportsResults = com.nuvio.tv.livetv.sports.rememberSportsSearchResults(
+        query = trimmedSubmittedQuery,
+        enabled = searchScope.live,
+        onOpenSports = onOpenSports
+    )
+    val sportsRowFocusRequester = remember { FocusRequester() }
+    val hasSportsResults = trimmedSubmittedQuery.length >= MIN_SEARCH_QUERY_LENGTH && sportsResults.events.isNotEmpty()
+    val hasForkResults = hasLiveTvResults || hasSportsResults || hasOnDemandResults
+    val forkEntryFocusRequester = when {
+        hasLiveTvResults -> liveTvRowFocusRequester
+        hasSportsResults -> sportsRowFocusRequester
+        else -> onDemandRowFocusRequester
+    }
+    // The Sports row sits right under the Live TV row (both are "live" settings).
+    val sectionOrder = searchScope.order.flatMap { if (it == "live") listOf("live", "sports") else listOf(it) }
 
     // Stable per-row state maps — mirrors ClassicHomeContent pattern so
     // CatalogRowSection keeps focus when placeholder→real data transitions.
@@ -395,15 +411,17 @@ fun SearchScreen(
     }
     // Live TV fork: the sections in the order set in Live TV settings (Search & Streams), only
     // the ones with results. Down from the field goes to the first; Up from each to the one above.
-    val presentSections = searchScope.order.filter { kind ->
+    val presentSections = sectionOrder.filter { kind ->
         when (kind) {
             "live" -> hasLiveTvResults
+            "sports" -> hasSportsResults
             "ondemand" -> hasOnDemandResults
             else -> visibleCatalogRows.isNotEmpty()
         }
     }
     fun sectionEntry(kind: String): FocusRequester? = when (kind) {
         "live" -> liveTvRowFocusRequester
+        "sports" -> sportsRowFocusRequester
         "ondemand" -> onDemandRowFocusRequester
         else -> null // the addon rows: their own focus handling
     }
@@ -414,9 +432,9 @@ fun SearchScreen(
         // Below the addon rows: plain Up reaches their last row.
         return sectionEntry(presentSections[i - 1])
     }
-    val catalogIndexInOrder = searchScope.order.indexOf("catalog").coerceAtLeast(0)
-    val forkBeforeCatalog = searchScope.order.take(catalogIndexInOrder)
-    val forkAfterCatalog = searchScope.order.drop(catalogIndexInOrder + 1)
+    val catalogIndexInOrder = sectionOrder.indexOf("catalog").coerceAtLeast(0)
+    val forkBeforeCatalog = sectionOrder.take(catalogIndexInOrder)
+    val forkAfterCatalog = sectionOrder.drop(catalogIndexInOrder + 1)
     LaunchedEffect(visibleRowKeys) {
         searchRowStates.keys.retainAll(visibleRowKeys)
         searchRowFocusRequesters.keys.retainAll(visibleRowKeys)
@@ -785,6 +803,15 @@ fun SearchScreen(
                                     entryFocusRequester = liveTvRowFocusRequester,
                                     upFocusRequester = sectionUp("live"),
                                     posterCardStyle = posterCardStyle
+                                )
+                            }
+                        }
+                        "sports" -> if (hasSportsResults) {
+                            item(key = "sports_results") {
+                                com.nuvio.tv.livetv.sports.SportsSearchRow(
+                                    results = sportsResults,
+                                    entryFocusRequester = sportsRowFocusRequester,
+                                    upFocusRequester = sectionUp("sports")
                                 )
                             }
                         }

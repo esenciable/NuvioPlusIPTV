@@ -63,8 +63,15 @@ class SportsViewModel @Inject constructor(
     }
 
     /** Tunes Live TV to the channel (the screen then opens it full screen). */
-    fun watch(m: ChannelMatch) {
+    fun watch(m: ChannelMatch, ev: SportsEvent? = null) {
         playback.play(m.channel)
+        if (ev != null) learn(ev, m)
+    }
+
+    /** Stay two minutes on a channel for a live game and it becomes your usual one for that league. */
+    private fun learn(ev: SportsEvent, m: ChannelMatch) {
+        if (ev.state == GameState.POST) return
+        repo.learnUsual(ev.leagueId, m.channel.key) { playback.playingChannel?.key == m.channel.key }
     }
 
     // ---- the video window (the same player as Live TV's preview and full screen)
@@ -87,9 +94,10 @@ class SportsViewModel @Inject constructor(
     fun onSurfaceAttached() = playback.onSurfaceAttached()
 
     /** Plays the channel in the Sports page's window (no full screen), remembered as last watched. */
-    fun playHere(m: ChannelMatch) {
+    fun playHere(m: ChannelMatch, ev: SportsEvent? = null) {
         if (playback.playingChannel?.key == m.channel.key && playingKey.value != null) return
         playback.play(m.channel)
+        if (ev != null) learn(ev, m)
         viewModelScope.launch { runCatching { livePrefs.recordWatched(m.channel.key) } }
     }
 
@@ -139,5 +147,5 @@ class SportsViewModel @Inject constructor(
     }
 
     suspend fun teams(league: League): List<TeamInfo> = repo.teams(league)
-    suspend fun plays(ev: SportsEvent): List<ScoringPlay> = repo.scoringPlays(ev)
+    suspend fun summary(ev: SportsEvent): GameSummary = repo.gameSummary(ev)
 }

@@ -58,6 +58,7 @@ interface SportsEntryPoint {
 
 /** Opens Live TV full screen on whatever it's now playing (or about to replay). */
 fun openLiveTvFullscreen(navController: NavController) {
+    com.nuvio.tv.livetv.ui.LiveTvFullscreen.opening = true
     navController.navigate(Screen.LiveTv.route) {
         popUpTo(navController.graph.startDestinationId) { saveState = true }
         launchSingleTop = true

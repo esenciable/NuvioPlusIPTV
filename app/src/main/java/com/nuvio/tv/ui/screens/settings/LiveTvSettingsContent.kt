@@ -103,6 +103,8 @@ private val CLOCK_SIZES = listOf("small" to "Small", "medium" to "Medium", "larg
 private sealed interface LiveDialog {
     data object AddM3u : LiveDialog
     data object AddXtream : LiveDialog
+    data object AddFromPhone : LiveDialog
+    data object AddEpgFromPhone : LiveDialog
     data object AddEpg : LiveDialog
     data class PlaylistActions(val source: PlaylistSource) : LiveDialog
     data class EditPlaylist(val source: PlaylistSource) : LiveDialog
@@ -137,6 +139,7 @@ private sealed interface LiveDialog {
     data object PosterTest : LiveDialog
     data object ButtonTester : LiveDialog
     data object LoadReport : LiveDialog
+    data object GuideHealth : LiveDialog
     data object HomeRowSource : LiveDialog
     data object HomeRowTitle : LiveDialog
     data class ConfirmDeletePlaylist(val source: PlaylistSource) : LiveDialog
@@ -305,6 +308,12 @@ fun LiveTvSettingsContent(
                         leadingIcon = Icons.Default.Add,
                         onClick = { dialog = LiveDialog.AddXtream }
                     )
+                    SettingsActionRow(
+                        title = "Add From Your Phone",
+                        subtitle = "Scan a QR code and type your login on your phone instead of with the remote.",
+                        leadingIcon = Icons.Default.Add,
+                        onClick = { dialog = LiveDialog.AddFromPhone }
+                    )
                     SubHeading("TV Guides (EPG)")
                     epgs.forEach { e ->
                         SettingsActionRow(
@@ -316,10 +325,49 @@ fun LiveTvSettingsContent(
                         )
                     }
                     SettingsActionRow(
+                        title = "Add Guide From Phone",
+                        subtitle = "Scan a code and paste the guide link on your phone instead of typing it with the remote.",
+                        leadingIcon = Icons.Default.Add,
+                        onClick = { dialog = LiveDialog.AddEpgFromPhone }
+                    )
+                    SettingsActionRow(
                         title = "Add EPG Source",
                         subtitle = "Extra TV listings from an XMLTV link (ending in .xml or .xml.gz). Guides linked in your playlists load by themselves.",
                         leadingIcon = Icons.Default.Add,
                         onClick = { dialog = LiveDialog.AddEpg }
+                    )
+                    SettingsToggleRow(
+                        "Automatic Country Guides",
+                        "Adds free listings for the countries named in your channels, from epgshare01 (a community service). Your own guides come first.",
+                        s.autoGuides,
+                        { viewModel.setAutoGuides(!s.autoGuides) }
+                    )
+                    SubHeading("Backup")
+                    val backupContext = androidx.compose.ui.platform.LocalContext.current
+                    SettingsActionRow(
+                        title = "Back Up Now",
+                        subtitle = "Saves your playlists, guides, favourites, groups, Sports follows and settings to a file on this device and on any USB drive. Keep a copy on a USB drive: uninstalling the app can remove the one on the device.",
+                        leadingIcon = Icons.Default.Refresh,
+                        onClick = {
+                            viewModel.backUpNow(backupContext) { msg ->
+                                android.widget.Toast.makeText(backupContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                    SettingsActionRow(
+                        title = "Restore Latest Backup",
+                        subtitle = "Puts the newest backup found (here or on a plugged-in USB drive) back. It replaces the settings it holds.",
+                        onClick = {
+                            confirm(
+                                "Restore the latest backup?",
+                                "Your playlists, guides, favourites and settings are replaced with the saved ones.",
+                                "Restore"
+                            ) {
+                                viewModel.restoreLatestBackup(backupContext) { msg ->
+                                    android.widget.Toast.makeText(backupContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
                     )
                     SubHeading("Updates")
                     SettingsActionRow(
@@ -664,6 +712,12 @@ fun LiveTvSettingsContent(
                         "Channels with no show listings get striped bars. Turn off to show the channel name in a plain bar instead.",
                         s.stripeMissingGuide,
                         { update { it.copy(stripeMissingGuide = !it.stripeMissingGuide) } }
+                    )
+                    SettingsToggleRow(
+                        "Modern Guide Look",
+                        "Softer, rounder show cells and a lifted highlight. Turn off for the classic look.",
+                        s.modernGuide,
+                        { update { it.copy(modernGuide = !it.modernGuide) } }
                     )
                     SettingsToggleRow(
                         "Show the \"Now\" Line",
@@ -1293,11 +1347,16 @@ fun LiveTvSettingsContent(
                 val crashContext = androidx.compose.ui.platform.LocalContext.current
                 LiveSection(
                     title = "Help",
-                    summary = "Crash report · Start-up report",
+                    summary = "Guide health · Crash report · Start-up report",
                     icon = Icons.AutoMirrored.Filled.Help,
                     open = "help" in open,
                     onToggle = { toggle("help") }
                 ) {
+                    SettingsActionRow(
+                        "Guide Health",
+                        "How many channels have a TV guide, which guides help, and which sports channels have none",
+                        onClick = { dialog = LiveDialog.GuideHealth }
+                    )
                     SettingsActionRow(
                         "Crash Report",
                         "The last time the app crashed, froze or was closed. Scan the code with your phone to send it.",
@@ -1345,6 +1404,27 @@ fun LiveTvSettingsContent(
             ),
             onDismiss = close,
             onSave = { v, _ -> if (v[1].isNotBlank()) viewModel.addPlaylist(v[0], v[1], v[2]); close() }
+        )
+        LiveDialog.AddFromPhone -> PhoneSetupDialog(
+            onPlaylist = { p ->
+                if (p.isXtream) viewModel.addXtream(p.name, p.server, p.username, p.password)
+                else viewModel.addPlaylist(p.name, p.url, "")
+                if (p.epgUrl.isNotBlank()) viewModel.addEpg(p.name.ifBlank { "Guide" }, p.epgUrl)
+                com.nuvio.tv.livetv.record.LiveTvNotice.show(
+                    if (p.epgUrl.isNotBlank()) "Playlist and guide added from your phone" else "Playlist added from your phone"
+                )
+                close()
+            },
+            onCancel = close
+        )
+        LiveDialog.AddEpgFromPhone -> PhoneSetupDialog(
+            epgOnly = true,
+            onPlaylist = { p ->
+                viewModel.addEpg(p.name.ifBlank { "Guide" }, p.epgUrl)
+                com.nuvio.tv.livetv.record.LiveTvNotice.show("Guide added from your phone")
+                close()
+            },
+            onCancel = close
         )
         LiveDialog.AddXtream -> SourceFormDialog(
             title = "Add Xtream Codes login",
@@ -1503,6 +1583,7 @@ fun LiveTvSettingsContent(
         )
         LiveDialog.ButtonTester -> com.nuvio.tv.livetv.ui.RemoteButtonTester(onClose = close)
         LiveDialog.LoadReport -> com.nuvio.tv.livetv.ui.LoadReportDialog(onDismiss = close)
+        LiveDialog.GuideHealth -> com.nuvio.tv.livetv.ui.GuideHealthDialog(onDismiss = close)
         LiveDialog.PosterTest -> {
             val result by viewModel.posterTest.collectAsStateWithLifecycle()
             if (result == null) {
@@ -1824,6 +1905,69 @@ private fun DriveSyncCard(
             }
             state.message?.let {
                 Text(text = it, style = MaterialTheme.typography.bodySmall, color = NuvioTheme.colors.TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSetupDialog(
+    onPlaylist: (com.nuvio.tv.livetv.ui.PhonePlaylist) -> Unit,
+    onCancel: () -> Unit,
+    epgOnly: Boolean = false
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cancelFocus = remember { FocusRequester() }
+    val send by androidx.compose.runtime.rememberUpdatedState(onPlaylist)
+    var address by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val server = com.nuvio.tv.livetv.ui.PhoneSetupServer(epgOnly) { playlist -> main.post { send(playlist) } }
+        val ip = com.nuvio.tv.core.server.DeviceIpAddress.get(context)
+        val started = ip != null && runCatching { server.start() }.isSuccess
+        if (started) address = "http://$ip:${server.listeningPort}${server.path}" else failed = true
+        onDispose {
+            main.removeCallbacksAndMessages(null)
+            server.stop()
+        }
+    }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { cancelFocus.requestFocus() }
+    }
+    val url = address
+    val qrBitmap = remember(url) {
+        url?.let { runCatching { com.nuvio.tv.core.qr.QrCodeGenerator.generate(it, 420, margin = 1) }.getOrNull() }
+    }
+    NuvioDialog(onDismiss = onCancel, title = if (epgOnly) "Add Guide From Your Phone" else "Add From Your Phone", width = 560.dp) {
+        Text(
+            text = if (failed) "Couldn't start. Check this TV is connected to your home network."
+            else if (epgOnly) "With your phone on the same Wi-Fi as this TV (VPN off), scan the code and paste the guide link."
+            else "With your phone on the same Wi-Fi as this TV (VPN off), scan the code and type your login.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = NuvioTheme.colors.TextSecondary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (qrBitmap != null) {
+            androidx.compose.foundation.Image(
+                bitmap = qrBitmap.asImageBitmap(),
+                contentDescription = "QR code",
+                modifier = Modifier.align(Alignment.CenterHorizontally).size(196.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            )
+            Text(
+                text = url.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = NuvioTheme.colors.TextPrimary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        SettingsDialogActionRow(horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.compose.foundation.layout.Box(Modifier.focusRequester(cancelFocus)) {
+                SettingsDialogActionButton(text = "Cancel", onClick = onCancel)
             }
         }
     }

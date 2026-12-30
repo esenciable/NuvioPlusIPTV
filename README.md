@@ -1,16 +1,15 @@
 <div align="center">
 
-# Nuvio + IPTV
+# Nuvio Fusion
 
 **Everything in Nuvio, plus everything IPTV: a TiviMate-style Live TV guide, a Sports hub that finds every game on your own channels, catch-up, recordings, and your provider's movies and series, all in one app for Google TV, Android TV and Fire TV.**
 
-[![Latest release](https://img.shields.io/github/v/release/homelessbrian/NuvioPlusIPTV?include_prereleases&label=latest&style=for-the-badge)](https://github.com/homelessbrian/NuvioPlusIPTV/releases)
-[![Downloads](https://img.shields.io/github/downloads/homelessbrian/NuvioPlusIPTV/total?style=for-the-badge)](https://github.com/homelessbrian/NuvioPlusIPTV/releases)
+[![Latest release](https://img.shields.io/github/v/release/EkoFire4/Nuvio-Fusion?include_prereleases&label=latest&style=for-the-badge)](https://github.com/EkoFire4/Nuvio-Fusion/releases)
+[![Downloads](https://img.shields.io/github/downloads/EkoFire4/Nuvio-Fusion/total?style=for-the-badge)](https://github.com/EkoFire4/Nuvio-Fusion/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 [![Based on Nuvio](https://img.shields.io/badge/based%20on-NuvioMedia%2FNuvioTV-8A2BE2?style=for-the-badge)](https://github.com/NuvioMedia/NuvioTV)
-[![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/homelessbrian)
 
-**Downloader code: 6532491**
+**Downloader code: 2096960**
 
 [What's new](#-whats-new) · [Sports hub](#-sports-hub) · [Download](#-installation) · [Features](#-features) · [Setup](#-getting-started) · [Remote controls](CONTROLS.md) · [Report a bug](#-reporting-bugs-and-requesting-features) · [Support](#-support-the-project)
 
@@ -166,17 +165,17 @@ Sports in the side menu shows scores and schedules, and works out **which of you
 
 ## 📥 Installation
 
-### The quick way: Downloader code **6532491**
+### The quick way: Downloader code **2096960**
 
 1. Install **Downloader** (by AFTVnews) from your TV's app store.
-2. Open it, type **6532491** in the search or address box, and press **Go**.
+2. Open it, type **2096960** in the search or address box, and press **Go**.
 3. It downloads the latest **universal** version (works on every device). Press **Install**, allowing installs from unknown sources when asked.
 
 ### Or pick the APK for your device
 
 The universal version works everywhere. The device-specific ones are smaller downloads.
 
-1. Open the **[latest release](https://github.com/homelessbrian/NuvioPlusIPTV/releases)**.
+1. Open the **[latest release](https://github.com/EkoFire4/Nuvio-Fusion/releases)**.
 2. Download the APK for your device:
 
    | Device | APK |
@@ -189,7 +188,7 @@ The universal version works everywhere. The device-specific ones are smaller dow
 
 Requires **Android 7.0 or newer** (Fire OS 6 or later). It installs **alongside** the official Nuvio app.
 
-**Updating:** updates appear **inside the app**. Each new Nuvio release is followed by a matching Nuvio + IPTV version.
+**Updating:** updates appear **inside the app**. Each new Nuvio release is followed by a matching Nuvio Fusion version.
 
 ---
 
@@ -217,13 +216,13 @@ Every button for the guide, full screen, Sports, On Demand and Recordings: see *
 
 ## 🐞 Reporting bugs and requesting features
 
-Please search [existing issues](https://github.com/homelessbrian/NuvioPlusIPTV/issues) first.
+Please search [existing issues](https://github.com/EkoFire4/Nuvio-Fusion/issues) first.
 
 | | |
 |---|---|
-| 🐛 **Something isn't working** | [Report a bug](https://github.com/homelessbrian/NuvioPlusIPTV/issues/new?template=live_tv_bug.yml) |
-| 📺 **An idea for a new feature** | [Request a feature](https://github.com/homelessbrian/NuvioPlusIPTV/issues/new?template=live_tv_feature.yml) |
-| 🎨 **The look or layout could be better** | [Suggest a UI / UX improvement](https://github.com/homelessbrian/NuvioPlusIPTV/issues/new?template=live_tv_ui.yml) |
+| 🐛 **Something isn't working** | [Report a bug](https://github.com/EkoFire4/Nuvio-Fusion/issues/new?template=live_tv_bug.yml) |
+| 📺 **An idea for a new feature** | [Request a feature](https://github.com/EkoFire4/Nuvio-Fusion/issues/new?template=live_tv_feature.yml) |
+| 🎨 **The look or layout could be better** | [Suggest a UI / UX improvement](https://github.com/EkoFire4/Nuvio-Fusion/issues/new?template=live_tv_ui.yml) |
 
 **If the app crashes,** scan the QR code on the crash screen with your phone and paste the text into your report.
 
@@ -309,22 +308,14 @@ Your Live TV setup, in a private app folder in your own Google Drive that only t
 
 ---
 
-## ☕ Support the project
-
-Nuvio + IPTV is free. If it's made your TV better and you'd like to say thanks, you can buy me a coffee on **[Ko-fi](https://ko-fi.com/homelessbrian)**. It's completely optional, and every bit helps keep updates coming.
-
-[![Support me on Ko-fi](https://img.shields.io/badge/Buy%20me%20a%20coffee-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/homelessbrian)
-
----
-
 ## 🙏 Credits
 
-- **[Nuvio](https://github.com/NuvioMedia/NuvioTV)** by the NuvioMedia team: Nuvio + IPTV is built on their work and follows their releases.
+- **[Nuvio](https://github.com/NuvioMedia/NuvioTV)** by the NuvioMedia team: Nuvio Fusion is built on their work and follows their releases.
 - Guide and overlay design inspired by **TiviMate**.
-- Sports data from **ESPN**'s public feed, **[TheSportsDB](https://www.thesportsdb.com)** and **sporting-events.org**. Nuvio + IPTV isn't affiliated with any of them, and team and league names and logos belong to their owners.
+- Sports data from **ESPN**'s public feed, **[TheSportsDB](https://www.thesportsdb.com)** and **sporting-events.org**. Nuvio Fusion isn't affiliated with any of them, and team and league names and logos belong to their owners.
 - Built with Kotlin, Jetpack Compose, TV Material 3 and Media3 / ExoPlayer.
 
-Nuvio + IPTV is an unofficial fork and is **not affiliated with or endorsed by NuvioMedia or TiviMate**. Please report issues here, not to the Nuvio team.
+Nuvio Fusion is an unofficial fork and is **not affiliated with or endorsed by NuvioMedia or TiviMate**. Please report issues here, not to the Nuvio team.
 
 ## ⚖️ Legal
 

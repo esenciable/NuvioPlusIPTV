@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import com.nuvio.tv.livetv.branding.LiveTvBranding
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.theme.brandWordmarkResource
 
@@ -17,7 +18,10 @@ fun BrandWordmark(
     drawableOverride: Int? = null
 ) {
     Image(
-        painter = painterResource(id = drawableOverride ?: NuvioTheme.currentTheme.brandWordmarkResource),
+        // Fork: every logo in the app reads "Nuvio Fusion".
+        painter = painterResource(
+            id = LiveTvBranding.iptvWordmark(drawableOverride ?: NuvioTheme.currentTheme.brandWordmarkResource)
+        ),
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,

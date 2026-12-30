@@ -839,9 +839,17 @@ internal fun PlayerRuntimeController.maybeScheduleStallWatchdog() {
                         playheadMs = livePlayer.currentPosition,
                         durationMs = livePlayer.duration,
                         stalledForMs = stalledForMs,
+                        isInBackground = isInBackground,
+                        isLoading = livePlayer.isLoading,
                     )
                 )
             ) {
+                PlayerStallWatchdogPolicy.Decision.ResetTimer -> {
+                    // Don't accumulate stall time while backgrounded or after loading stops (e.g.
+                    // buffer full while a renderer waits for its surface); restart once active again.
+                    lastBufferedPosition = bufferedNow
+                    lastAdvanceAtMs = nowMs
+                }
                 PlayerStallWatchdogPolicy.Decision.KeepWaiting -> Unit
                 PlayerStallWatchdogPolicy.Decision.SkipUnknownDuration -> {
                     Log.w(

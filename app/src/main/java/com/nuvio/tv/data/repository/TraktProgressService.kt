@@ -39,6 +39,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1102,6 +1103,12 @@ class TraktProgressService @Inject constructor(
             val snapshot = try {
                 progressDeferred.await()
             } catch (e: Exception) {
+                // This refresh itself was cancelled: leave as cancelled (not as a failed fetch),
+                // and let the next poll fetch the change this one had already seen.
+                if (!coroutineContext.isActive) {
+                    lastKnownActivityFingerprint = null
+                    throw e
+                }
                 Log.w(TAG, "fetchAllProgressSnapshot failed, keeping existing snapshot", e)
                 null
             }

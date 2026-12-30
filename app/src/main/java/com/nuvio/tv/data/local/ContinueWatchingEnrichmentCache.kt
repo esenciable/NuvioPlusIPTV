@@ -100,10 +100,14 @@ class ContinueWatchingEnrichmentCache @Inject constructor(
         return File(dir, "nextup_${profileId}.json")
     }
 
-    suspend fun getNextUpSnapshot(): List<CachedNextUpItem> = withContext(Dispatchers.IO) {
+    suspend fun getNextUpSnapshot(): List<CachedNextUpItem> =
+        getNextUpSnapshot(profileManager.activeProfileId.value)
+
+    suspend fun getNextUpSnapshot(profileId: Int): List<CachedNextUpItem> = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                val file = nextUpFile()
+                val dir = File(context.filesDir, "cw_enrichment")
+                val file = File(dir, "nextup_${profileId}.json")
                 if (!file.exists()) return@withContext emptyList()
                 gson.fromJson(file.readText(), object : TypeToken<List<CachedNextUpItem>>() {}.type)
                     ?: emptyList()

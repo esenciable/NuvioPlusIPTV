@@ -33,6 +33,9 @@ class TraktAuthServiceTest {
             traktAuthDataStore = traktAuthDataStore,
             authSessionNoticeDataStore = authSessionNoticeDataStore
         )
+        // A build without Trakt keys (like the CI one) can't refresh at all; this test is about
+        // what happens when it can.
+        service.credentialsPresentOverride = true
 
         assertFalse(service.refreshTokenIfNeeded(force = true))
         assertFalse(service.refreshTokenIfNeeded(force = true))

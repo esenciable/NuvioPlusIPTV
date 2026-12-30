@@ -1,0 +1,71 @@
+name: Original baseline APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1335624c611f61bcb67cf7ca9b2152db7f96dd50
+          submodules: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: vpn-android/native/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Native SDK preflight
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --install "platforms;android-36" "ndk;29.0.14206865" "cmake;3.22.1"
+          java -version
+          go version
+          git rev-parse HEAD
+      - name: Configure optional authorized service keys
+        env:
+          NUVIO_BACKEND_URL: ${{ secrets.NUVIO_BACKEND_URL }}
+          NUVIO_BACKEND_KEY: ${{ secrets.NUVIO_BACKEND_KEY }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          : > local.properties
+          if [ -n "$NUVIO_BACKEND_URL" ] && [ -n "$NUVIO_BACKEND_KEY" ]; then
+            printf 'NUVIO_SUPABASE_URL=%s\nNUVIO_SUPABASE_ANON_KEY=%s\n' "$NUVIO_BACKEND_URL" "$NUVIO_BACKEND_KEY" >> local.properties
+          else
+            echo "::warning::Nuvio account configuration missing; account features not verified"
+          fi
+          if [ -n "$TMDB_API_KEY" ]; then printf 'TMDB_API_KEY=%s\n' "$TMDB_API_KEY" >> local.properties; fi
+          printf 'INTRODB_API_URL=https://api.introdb.app/\n' >> local.properties
+          cp local.properties local.dev.properties
+      - name: Compile unchanged baseline
+        env:
+          LIVETV_APP_KEY: ${{ secrets.LIVETV_APP_KEY }}
+          CI_USE_DEBUG_SIGNING: "true"
+        run: |
+          set -o pipefail
+          if [ -z "$LIVETV_APP_KEY" ]; then echo "::warning::Original cloud and sports service access not verified"; fi
+          export NUVIO_RELEASE_STORE_FILE="$RUNNER_TEMP/baseline-test.jks"
+          export NUVIO_RELEASE_KEY_ALIAS=androiddebugkey
+          export NUVIO_RELEASE_KEY_PASSWORD=android
+          export NUVIO_RELEASE_STORE_PASSWORD=android
+          keytool -genkeypair -keystore "$NUVIO_RELEASE_STORE_FILE" -storetype JKS -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          chmod +x gradlew
+          ./gradlew :app:assembleFullDebug --stacktrace --max-workers=2 2>&1 | tee "$RUNNER_TEMP/baseline.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-diagnostics
+          path: ${{ runner.temp }}/baseline.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-baseline-apk
+          path: app/build/outputs/apk/full/debug/*.apk
+          if-no-files-found: error
